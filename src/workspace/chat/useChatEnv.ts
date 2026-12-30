@@ -5,19 +5,30 @@ import type { ClaudeStatus, SkillInfo, SkillsState } from "../../lib/ipc-types";
 
 export type ClaudeReady = { state: "loading" } | { state: "unknown" } | { state: "ready"; status: ClaudeStatus };
 
-/** Claude 가 있고 로그인돼 있는가. 확인을 못 했거나(오류) 로그인 여부를 모르면(`null`) 막지 않는다 — 보내 보면 알 수 있다 */
-export function useClaudeReady(): { ready: ClaudeReady; recheck: () => void; skipApiKey: (skip: boolean) => Promise<void> } {
+/** Claude 가 있고 로그인돼 있는가. 확인을 못 했거나(오류) 로그인 여부를 모르면(`null`) 막지 않는다 — 보내 보면 알 수 있다.
+ *  `checking` 인 동안(처음 확인 · 다시 확인 · 키 바꾸기)은 새 세션을 시작하지 않는다 */
+export function useClaudeReady(): {
+  ready: ClaudeReady;
+  checking: boolean;
+  /** 처음부터 다시 확인 */
+  recheck: () => void;
+  /** 지금 상태를 둔 채 다시 확인 (누른 단추가 남게) */
+  recheckInPlace: () => void;
+  skipApiKey: (skip: boolean) => Promise<void>;
+} {
   const [ready, setReady] = useState<ClaudeReady>({ state: "loading" });
   const [round, setRound] = useState(0);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
+    const settle = (next: ClaudeReady) => {
+      if (!alive) return;
+      setReady(next);
+      setBusy(false);
+    };
     ipc.claudeDiscover().then(
-      (status) => {
-        if (alive) setReady({ state: "ready", status });
-      },
-      () => {
-        if (alive) setReady({ state: "unknown" });
-      },
+      (status) => settle({ state: "ready", status }),
+      () => settle({ state: "unknown" }),
     );
     return () => {
       alive = false;
@@ -27,12 +38,35 @@ export function useClaudeReady(): { ready: ClaudeReady; recheck: () => void; ski
     setReady({ state: "loading" });
     setRound((n) => n + 1);
   }, []);
-  /** API 키를 뺄지 고르고 다시 확인한 상태로 바꾼다 (D-60). 확인하는 동안 화면은 그대로 둔다. 실패하면 던진다 */
-  const skipApiKey = useCallback(async (skip: boolean) => {
-    const status = await ipc.claudeApiKeySkip(skip);
-    setReady({ state: "ready", status });
+  const recheckInPlace = useCallback(() => {
+    setBusy(true);
+    setRound((n) => n + 1);
   }, []);
-  return { ready, recheck, skipApiKey };
+  /** API 키를 뺄지 고르고 다시 확인한 상태로 바꾼다 (D-60). 실패하면 상태를 둔 채 던진다 */
+  const skipApiKey = useCallback(async (skip: boolean) => {
+    setBusy(true);
+    try {
+      const status = await ipc.claudeApiKeySkip(skip);
+      setReady({ state: "ready", status });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  return { ready, checking: busy || ready.state === "loading", recheck, recheckInPlace, skipApiKey };
+}
+
+/** `active` 가 `ms` 넘게 이어질 때만 참 — 금방 끝나는 확인의 표시가 번쩍이지 않게 */
+export function useLate(active: boolean, ms: number): boolean {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const id = setTimeout(() => setLate(true), ms);
+    return () => {
+      clearTimeout(id);
+      setLate(false);
+    };
+  }, [active, ms]);
+  return active && late;
 }
 
 export type SkillChoicesState = { state: "loading" } | { state: "failed" } | { state: "ready"; list: SkillsState; skills: SkillInfo[] };

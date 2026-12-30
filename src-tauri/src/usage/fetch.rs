@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use tauri_plugin_log::log;
 
 use super::{UnavailableReason, UsageResult, report};
+use crate::claude::api_key::ApiKeyUse;
 use crate::claude::discover;
 use crate::claude::exec::{self, ClaudeCommand};
 use crate::claude::process_tree::ProcessTree;
@@ -94,6 +95,10 @@ pub fn read_with(
     };
     if !auth.logged_in {
         return UsageResult::unavailable(UnavailableReason::NotLoggedIn);
+    }
+    // 키로 도는 동안은 구독 한도를 쓰지 않는다 — 앱이 안 넘겨도 설정 파일의 `env` · `apiKeyHelper` 키로 돌 수 있어 CLI 의 답으로 본다
+    if ApiKeyUse::from_source(auth.api_key_source.as_deref(), cmd.passes_api_key()).is_api_key() {
+        return UsageResult::unavailable(UnavailableReason::ApiKey);
     }
     // 구독 한도는 구독 로그인(`subscriptionType` 이 있음)에만 있다. 다른 제공자 변수가 있으면 CLI 가 그쪽으로 돌 수 있다.
     if other_billing || auth.subscription_type.is_none() {

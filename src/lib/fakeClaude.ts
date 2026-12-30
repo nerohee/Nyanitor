@@ -19,6 +19,7 @@ import { fakeUpdate } from "./fakeUpdate";
 import { FAKE_WORKERS, type FakeWorkerSpec, type FakeWorkersMode, parseFakeWorkersQuery, workerRefOf } from "./fakeWorkers";
 import {
   AppError,
+  type ApiKeyUse,
   type AppInfo,
   type ClaudeEvent,
   type ClaudeResponse,
@@ -100,10 +101,27 @@ export function parseFakeLoginQuery(search: string): FakeLoginMode {
   return LOGIN_MODES.find((mode) => mode === value) ?? "opened";
 }
 
-/** 환경에 `ANTHROPIC_API_KEY` 가 있는 PC 흉내 (D-60). 주소 쿼리 `?apikey=on`. 빼기를 고른 값은 새로고침하면 사라진다 */
-export function parseFakeApiKeyQuery(search: string): boolean {
-  return new URLSearchParams(search).get("apikey") === "on";
+/**
+ * API 키로 도는 PC 흉내 (D-60, P11-12). 주소 쿼리 `?apikey=on` 환경 변수의 키 · `settings` 설정 파일의 키 · `helper` `apiKeyHelper` · `other` 그 밖의 키.
+ * 빼기는 환경 변수의 키에만 닿는다 (`settings` · `helper` · `other` 는 그대로 남는다). 빼기를 고른 값은 새로고침하면 사라진다
+ */
+export type FakeApiKeyMode = "off" | "env" | "settings" | "helper" | "other";
+const API_KEY_MODES: ReadonlyMap<string, FakeApiKeyMode> = new Map([
+  ["on", "env"],
+  ["settings", "settings"],
+  ["helper", "helper"],
+  ["other", "other"],
+]);
+
+export function parseFakeApiKeyQuery(search: string): FakeApiKeyMode {
+  return API_KEY_MODES.get(new URLSearchParams(search).get("apikey") ?? "") ?? "off";
 }
+
+/** 주소 쿼리 `?billing=on` — 키보다 먼저 쓰이는 과금 설정의 환경 변수가 있는 PC (P11-13) */
+export function parseFakeBillingQuery(search: string): boolean {
+  return new URLSearchParams(search).get("billing") === "on";
+}
+const FAKE_OTHER_BILLING = ["CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_AUTH_TOKEN"];
 
 /** 진짜 Linux 가 돌려주는 모양의 글 (sh 작은따옴표로 감싼 절대 경로 + `auth login`) */
 const FAKE_LOGIN_COMMAND = "'/home/fake/.local/bin/claude' auth login";
@@ -148,12 +166,28 @@ export function createFakeClaude() {
   /** 시험이 정한 로그인 창 결과. 없으면 부를 때마다 주소 쿼리를 읽는다 */
   let loginOverride: FakeLoginMode | null = null;
   const loginMode = (): FakeLoginMode => loginOverride ?? parseFakeLoginQuery(typeof window === "undefined" ? "" : window.location.search);
-  /** 시험이 정한 API 키 있음. 없으면 부를 때마다 주소 쿼리를 읽는다 */
-  let apiKeyOverride: boolean | null = null;
+  /** 시험이 정한 API 키 흉내. 없으면 부를 때마다 주소 쿼리를 읽는다 */
+  let apiKeyOverride: FakeApiKeyMode | null = null;
   let apiKeySkipped = false;
-  const apiKeyPresent = (): boolean => apiKeyOverride ?? parseFakeApiKeyQuery(typeof window === "undefined" ? "" : window.location.search);
+  const apiKeyMode = (): FakeApiKeyMode => apiKeyOverride ?? parseFakeApiKeyQuery(typeof window === "undefined" ? "" : window.location.search);
+  let billingOverride: boolean | null = null;
+  const otherBilling = (): string[] => ((billingOverride ?? parseFakeBillingQuery(typeof window === "undefined" ? "" : window.location.search)) ? [...FAKE_OTHER_BILLING] : []);
+  /** 지금 어느 키로 도는가 (진짜는 `api_key.rs` 의 `ApiKeyUse::from_source`) */
+  const apiKeyUse = (): ApiKeyUse => {
+    const mode = apiKeyMode();
+    if (mode === "env") return apiKeySkipped ? "none" : "env";
+    return mode === "off" ? "none" : mode;
+  };
   /** 지금 세션의 `apiKeySource` (시작할 때 정해진다) */
   let keySource = "none";
+  /** 이번 세션에서 `api_key_in_use` 를 아직 안 냈다면 첫 턴에 낼 것 (설정 파일 · helper 의 키는 CLI 가 첫 턴에 알려 준다) */
+  let keyNotice: ApiKeyUse | null = null;
+  /** 턴이 열렸다 — 진짜 `system/init` 처럼 `apiKeySource` 를 싣고, 미뤄 둔 키 알림이 있으면 한 번 낸다 */
+  const emitTurnStarted = (sessionId: string) => {
+    emit({ type: "turn_started", sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: keySource });
+    if (keyNotice !== null) emit({ type: "warning", code: "api_key_in_use", detail: keyNotice });
+    keyNotice = null;
+  };
   const plannerMode = (): FakePlannerMode => plannerOverride ?? parseFakePlannerQuery(typeof window === "undefined" ? "" : window.location.search);
   const pending = new Map<string, PendingFake>();
   let counter = 0;
@@ -192,7 +226,7 @@ export function createFakeClaude() {
     later(() => {
       if (!session) return;
       lastSessions.set(fakeProjectKey(session.projectDir), session.sessionId);
-      emit({ type: "turn_started", sessionId: session.sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: keySource });
+      emitTurnStarted(session.sessionId);
       emit({ type: "text", text: t("lab.fake.greeting") });
       const workersChoice = workersMode();
       if (workersChoice !== "none") runWorkers(workersChoice);
@@ -278,7 +312,7 @@ export function createFakeClaude() {
         if (!session || session.busy) return;
         session.busy = true;
         session.turns += 1;
-        emit({ type: "turn_started", sessionId: current.sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: keySource });
+        emitTurnStarted(current.sessionId);
         finishTurn("success", t("lab.fake.done"));
       });
     } else {
@@ -410,6 +444,13 @@ export function createFakeClaude() {
     emit({ type: "turn_ended", ...turnSummary(outcome, FAKE_TURN_COST * current.turns) });
   }
 
+  /** 진짜 CLI 처럼 키로 돌면 `authMethod` 가 키를 말한다 */
+  const authMethod = (): string => {
+    const use = apiKeyUse();
+    if (use === "none") return "claude.ai";
+    return use === "helper" ? "api_key_helper" : "api_key";
+  };
+
   const discover = (): ClaudeStatus => ({
     found: true,
     path: "C:\\fake\\claude.exe",
@@ -417,11 +458,12 @@ export function createFakeClaude() {
     knownVersion: "2.1.296",
     versionMatches: true,
     loggedIn: true,
-    authMethod: "claude.ai",
+    authMethod: authMethod(),
     subscriptionType: "pro",
-    apiKeyPresent: apiKeyPresent(),
+    apiKeyPresent: apiKeyMode() === "env",
     apiKeySkipped,
-    otherBilling: [],
+    apiKeyUse: apiKeyUse(),
+    otherBilling: otherBilling(),
     problem: null,
   });
 
@@ -461,8 +503,11 @@ export function createFakeClaude() {
       };
       emit({ type: "session_started", ...info });
       for (const warning of planner.warnings) emit({ type: "warning", ...warning });
-      keySource = apiKeyPresent() && !apiKeySkipped ? "ANTHROPIC_API_KEY" : "none";
-      if (keySource !== "none") emit({ type: "warning", code: "api_key_in_use", detail: null });
+      const use = apiKeyUse();
+      keySource = use === "none" ? "none" : use === "helper" ? "apiKeyHelper" : use === "other" ? "other" : "ANTHROPIC_API_KEY";
+      // 환경 키는 시작할 때, 설정 파일 · helper 의 키는 첫 턴에 (`session.rs` 와 같은 때)
+      if (use === "env") emit({ type: "warning", code: "api_key_in_use", detail: use });
+      keyNotice = use === "env" || use === "none" ? null : use;
       const touchFailed = fakeProjects.touchQuiet(projectId);
       if (touchFailed) emit({ type: "warning", code: "project_touch_failed", detail: touchFailed });
       return info;
@@ -606,13 +651,16 @@ export function createFakeClaude() {
     liveRun(): { projectId: number; sessionId: string | null; turns: number } | null {
       return session ? { projectId: session.projectId, sessionId: session.turns > 0 ? session.sessionId : null, turns: session.finishedTurns } : null;
     },
-    /** 시험용: 모든 상태를 처음으로 (`planner` · `workers` · `login` · `apiKey` 를 주면 쿼리 대신 그 값, 없으면 다시 쿼리를 읽는다. `pace` 는 작업자 시나리오의 한 걸음 길이) */
-    reset(next?: { planner?: FakePlannerMode; workers?: FakeWorkersMode; login?: FakeLoginMode; apiKey?: boolean; pace?: number }) {
+    /** 시험용: 모든 상태를 처음으로 (`planner` · `workers` · `login` · `apiKey` · `billing` 을 주면 쿼리 대신 그 값, 없으면 다시 쿼리를 읽는다. `pace` 는 작업자 시나리오의 한 걸음 길이) */
+    reset(next?: { planner?: FakePlannerMode; workers?: FakeWorkersMode; login?: FakeLoginMode; apiKey?: boolean | Exclude<FakeApiKeyMode, "off">; billing?: boolean; pace?: number }) {
       plannerOverride = next?.planner ?? null;
       loginOverride = next?.login ?? null;
-      apiKeyOverride = next?.apiKey ?? null;
+      const apiKey = next?.apiKey;
+      apiKeyOverride = apiKey === undefined ? null : apiKey === true ? "env" : apiKey === false ? "off" : apiKey;
       apiKeySkipped = false;
+      billingOverride = next?.billing ?? null;
       keySource = "none";
+      keyNotice = null;
       workersOverride = next?.workers ?? null;
       workerPace = next?.pace ?? DEFAULT_WORKER_PACE_MS;
       workers.clear();

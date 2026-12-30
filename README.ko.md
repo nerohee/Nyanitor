@@ -86,7 +86,8 @@ Nyanitor 는 화면일 뿐입니다. Claude Code 를 넣어 두거나, 고치거
 - **내가 설치한 `claude`** 를 이 PC 에서 그대로 실행합니다 (Claude Code 의 `stream-json` 입출력).
 - **로그인은 Anthropic 의 것.** 로그인 확인은 `claude auth status`, 로그인은 터미널에서 `claude auth login` 을 엽니다. 로그인 정보 · 토큰 · 키체인은 읽지도 저장하지도 보내지도 않습니다.
 - **서버도 중간 단계도 없음.** 개발자나 다른 곳으로 보내는 것이 없습니다. 사용량은 모두 내 Claude 구독이나 내 API 키로 바로 청구됩니다.
-- **API 키로도 쓸 수 있습니다.** Nyanitor 를 켠 환경에 `ANTHROPIC_API_KEY` 가 있으면 터미널에서처럼 Claude Code 에 그대로 넘기고, 그 키로 API 요금이 나갑니다. 채팅을 시작하기 전에 입력줄 위에서 알려 주고, 거기서 키를 빼고 Claude Code 로그인으로 쓰도록 바꿀 수 있습니다. Nyanitor 는 키가 있는지만 확인하고, 저장하거나 보여 주지 않습니다. Claude Code 의 로그인 방법은 하나도 막지 않습니다.
+- **API 키로도 쓸 수 있습니다.** Claude Code 의 로그인 방법은 하나도 막지 않습니다. Nyanitor 를 켠 환경에 `ANTHROPIC_API_KEY` 가 있으면 Claude Code 에 그대로 넘기고, 그 키로 API 요금이 나갑니다. 터미널에서 대화형으로 쓰는 `claude` 는 그 키를 쓸지 한 번 묻지만, Nyanitor 는 Claude Code 를 비대화형(`claude -p`)으로 실행해서 키가 있으면 언제나 씁니다. 그래서 채팅을 시작하기 전에 입력줄 위에서 알려 주고, 거기서 키를 빼고 Claude Code 로그인으로 쓰도록 바꿀 수 있습니다.
+- **Claude Code 설정에 넣은 키도 쓰입니다.** Claude Code 설정(`env` 나 `apiKeyHelper`)이 키를 주면 채팅은 그 키로 돌고, Nyanitor 에서 키를 빼도 이 키는 남습니다 — Claude Code 설정에서 지워 주세요. 채팅 전에 알려 주고, Claude Code 가 시작한 뒤에야 알려 주는 키는 채팅 안에서 알립니다. Nyanitor 자체는 어떤 키도 저장하거나 보여 주지 않습니다 — 환경 변수가 있는지와, Claude Code 가 알려 주는 키 출처의 이름만 봅니다.
 
 ## 쓰기 전에 필요한 것
 

@@ -25,11 +25,17 @@ interface Props {
   waiting: boolean;
   onSend: (text: string) => Promise<"sent" | "queued">;
   onInterrupt: () => Promise<void>;
+  /** Claude 를 확인하는 중 — 글은 쓸 수 있지만 보내지 않는다 */
+  checking?: boolean;
+  /** 있으면 "확인하는 중" 을 아래 줄에 보인다 (그 글의 id) */
+  checkingNoteId?: string;
+  /** 시작 전 알림 글의 id */
+  describedBy?: string;
 }
 
 const QUEUED_SHOWN_MAX = 80;
 
-export function Composer({ ref, projectId, skills, busy, waiting, onSend, onInterrupt }: Props) {
+export function Composer({ ref, projectId, skills, busy, waiting, onSend, onInterrupt, checking = false, checkingNoteId, describedBy }: Props) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +82,7 @@ export function Composer({ ref, projectId, skills, busy, waiting, onSend, onInte
 
   const send = async () => {
     const value = text.trim();
-    if (value === "" || sending) return;
+    if (value === "" || sending || checking) return;
     setSending(true);
     setError(null);
     try {
@@ -184,6 +190,7 @@ export function Composer({ ref, projectId, skills, busy, waiting, onSend, onInte
         rows={2}
         value={text}
         aria-label={t("variant.ws.chat.input")}
+        aria-describedby={describedBy ?? checkingNoteId}
         placeholder={placeholder}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={onKeyDown}
@@ -213,17 +220,26 @@ export function Composer({ ref, projectId, skills, busy, waiting, onSend, onInte
           }}
           onClosed={focusInput}
         />
-        <span className="wc-composer__keys" aria-hidden="true">
-          {t("variant.ws.chat.keys")}
-        </span>
-        <span className="wc-composer__spacer" />
+        {/* 확인하는 중 표시는 키 안내 자리에 — 입력줄 높이가 바뀌지 않는다 */}
+        {checkingNoteId ? (
+          <span id={checkingNoteId} className="wc-composer__checking" role="status">
+            {t("ws.chat.checking")}
+          </span>
+        ) : (
+          <>
+            <span className="wc-composer__keys" aria-hidden="true">
+              {t("variant.ws.chat.keys")}
+            </span>
+            <span className="wc-composer__spacer" />
+          </>
+        )}
         {busy && (
           <button ref={stopRef} type="button" className="ws-btn wc-composer__stop" aria-expanded={confirming} onClick={() => setConfirming(true)}>
             <Icon name="stop" size={16} />
             {t("variant.ws.chat.stop")}
           </button>
         )}
-        <button type="submit" className="ws-btn ws-btn--primary wc-composer__send" disabled={text.trim() === "" || sending}>
+        <button type="submit" className="ws-btn ws-btn--primary wc-composer__send" disabled={text.trim() === "" || sending || checking}>
           <Icon name="send" size={16} />
           {t("variant.ws.chat.send")}
         </button>

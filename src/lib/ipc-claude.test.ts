@@ -1,6 +1,6 @@
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeClaude, parseFakeLoginQuery } from "./fakeClaude";
+import { fakeClaude, parseFakeApiKeyQuery, parseFakeBillingQuery, parseFakeLoginQuery } from "./fakeClaude";
 import { fakeProjects } from "./fakeProjects";
 import {
   AppError,
@@ -252,21 +252,64 @@ describe("ipc — Claude 연결 (브라우저 가짜 모드)", () => {
 
   it("찾기는 가짜 결과를 돌려준다", async () => {
     const status = await ipc.claudeDiscover();
-    expect(status).toMatchObject({ found: true, loggedIn: true, versionMatches: true, apiKeyPresent: false, apiKeySkipped: false });
+    expect(status).toMatchObject({ found: true, loggedIn: true, versionMatches: true, apiKeyPresent: false, apiKeySkipped: false, apiKeyUse: "none" });
   });
 
   it("환경에 API 키가 있으면 기본은 키로 돌고(알림), 빼기로 고르면 다음 세션부터 구독으로 돈다 (D-60)", async () => {
     fakeClaude.reset({ apiKey: true });
     const events = await collectEvents();
-    expect(await ipc.claudeDiscover()).toMatchObject({ apiKeyPresent: true, apiKeySkipped: false });
+    expect(await ipc.claudeDiscover()).toMatchObject({ apiKeyPresent: true, apiKeySkipped: false, apiKeyUse: "env" });
     await ipc.claudeSessionStart({ projectId: 1 });
-    expect(events).toContainEqual({ type: "warning", code: "api_key_in_use", detail: null });
+    expect(events).toContainEqual({ type: "warning", code: "api_key_in_use", detail: "env" });
     await ipc.claudeSessionStop();
 
     events.length = 0;
-    expect(await ipc.claudeApiKeySkip(true)).toMatchObject({ apiKeyPresent: true, apiKeySkipped: true });
+    expect(await ipc.claudeApiKeySkip(true)).toMatchObject({ apiKeyPresent: true, apiKeySkipped: true, apiKeyUse: "none" });
     await ipc.claudeSessionStart({ projectId: 1 });
-    expect(events).not.toContainEqual({ type: "warning", code: "api_key_in_use", detail: null });
+    await ipc.claudeSessionSend("안녕");
+    await vi.waitFor(() => expect(events.map((e) => e.type)).toContain("turn_started"));
+    expect(events.filter((e) => e.type === "warning" && e.code === "api_key_in_use")).toEqual([]);
+  });
+
+  it.each([
+    ["settings", "ANTHROPIC_API_KEY"],
+    ["helper", "apiKeyHelper"],
+    ["other", "other"],
+  ] as const)("설정의 키(%s)는 빼기를 골라도 남고, 알림은 첫 턴에 한 번이다 (P11-12)", async (mode, source) => {
+    fakeClaude.reset({ apiKey: mode });
+    const events = await collectEvents();
+    expect(await ipc.claudeApiKeySkip(true)).toMatchObject({ apiKeyPresent: false, apiKeySkipped: true, apiKeyUse: mode });
+    const notices = () => events.filter((e) => e.type === "warning" && e.code === "api_key_in_use");
+    await ipc.claudeSessionStart({ projectId: 1 });
+    expect(notices()).toEqual([]);
+    for (const turn of [1, 2]) {
+      await ipc.claudeSessionSend("안녕");
+      // 가짜의 보통 턴은 권한 요청에 답해야 끝난다
+      await vi.waitFor(() => expect(events.filter((e) => e.type === "permission_request")).toHaveLength(turn));
+      const request = events.filter((e) => e.type === "permission_request")[turn - 1];
+      await ipc.claudeSessionRespond(request?.requestId ?? "", { kind: "allow" });
+      await vi.waitFor(() => expect(events.filter((e) => e.type === "turn_ended")).toHaveLength(turn));
+    }
+    expect(events).toContainEqual(expect.objectContaining({ type: "turn_started", apiKeySource: source }));
+    expect(notices()).toEqual([{ type: "warning", code: "api_key_in_use", detail: mode }]);
+  });
+
+  it("?apikey= 쿼리: on 은 환경 키 · settings · helper · other, 모르는 값 · 없음은 off", () => {
+    expect(parseFakeApiKeyQuery("?apikey=on")).toBe("env");
+    expect(parseFakeApiKeyQuery("?apikey=settings")).toBe("settings");
+    expect(parseFakeApiKeyQuery("?apikey=helper")).toBe("helper");
+    expect(parseFakeApiKeyQuery("?apikey=other")).toBe("other");
+    for (const other of ["", "?apikey=env", "?apikey=unknown", "?apikey=toString"]) expect(parseFakeApiKeyQuery(other)).toBe("off");
+  });
+
+  it("?billing=on 이면 키보다 먼저 쓰이는 환경 변수의 이름을 알려 준다 (P11-13)", async () => {
+    expect(parseFakeBillingQuery("?billing=on")).toBe(true);
+    expect(parseFakeBillingQuery("?billing=off")).toBe(false);
+    expect(await ipc.claudeDiscover()).toMatchObject({ otherBilling: [] });
+    fakeClaude.reset({ billing: true });
+    expect(await ipc.claudeDiscover()).toMatchObject({ otherBilling: ["CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_AUTH_TOKEN"] });
+    fakeClaude.reset({ apiKey: "other" });
+    expect(await ipc.claudeDiscover()).toMatchObject({ apiKeyUse: "other", authMethod: "api_key" });
   });
 
   it("로그인 창은 기본으로 열림(opened), ?login=copy 면 Linux 처럼 붙여 넣을 명령을 돌려준다", async () => {

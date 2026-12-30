@@ -1,7 +1,7 @@
 //! `claude` 찾기 · 버전 · 로그인 상태 (D-19, D-44).
 //!
 //! 읽는 것: 실행 파일 위치, `claude --version`, `claude auth status --json` 의 `loggedIn` · `authMethod` ·
-//! `subscriptionType` 세 개, 환경에 `ANTHROPIC_API_KEY` 가 있는지(있음/없음).
+//! `subscriptionType` · `apiKeySource`(키의 출처 **이름**) 네 개, 환경에 `ANTHROPIC_API_KEY` 가 있는지(있음/없음).
 //! 읽지 않는 것: 이메일 · 조직 같은 나머지 필드(받은 글에서 버리고 저장 · 로그 모두 하지 않는다), 토큰 파일, 키체인.
 
 use std::ffi::{OsStr, OsString};
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri_plugin_log::log;
 
 use super::KNOWN_CLI_VERSION;
+use super::api_key::{self, ApiKeyUse};
 use super::exec::{self, ClaudeCommand};
 use super::shell_path;
 #[cfg(any(windows, target_os = "macos"))]
@@ -39,9 +40,11 @@ pub struct ClaudeStatus {
     pub auth_method: Option<String>,
     pub subscription_type: Option<String>,
     pub api_key_present: bool,
-    /// 사용자가 그 키를 빼고 실행하기로 골랐는가 (`api_key`, D-60). 키가 있고 이것이 `false` 면 `claude` 는 키로 과금한다 —
-    /// 그때도 `auth_method` · `subscription_type` 은 저장된 로그인을 말하므로 (CLI 2.1.358 확인) 화면은 이 두 값으로 판단한다.
+    /// 사용자가 그 키를 빼고 실행하기로 골랐는가 (`api_key`, D-60).
     pub api_key_skipped: bool,
+    /// 지금 `claude` 가 어느 키로 도는가 — 설정 파일의 키는 빼기를 골라도 남는다. 화면은 요금이 어디로 나가는지를 이 값으로 말한다.
+    /// (키로 돌면 저장된 로그인이 있어도 `auth_method` 는 `api_key` · `api_key_helper` 다 — CLI 2.1.296 · 2.1.358 확인.)
+    pub api_key_use: ApiKeyUse,
     /// 구독이 아닌 곳으로 인증 · 과금할 수 있는 다른 환경 변수의 **이름** (`ANTHROPIC_AUTH_TOKEN`, Bedrock · Vertex 등을 켜는 변수).
     /// 값은 읽지 않고 설정은 그대로 CLI 에 넘긴다 — 알리기만 한다 (D-45).
     pub other_billing: Vec<String>,
@@ -49,12 +52,14 @@ pub struct ClaudeStatus {
     pub problem: Option<String>,
 }
 
-/// `claude auth status --json` 에서 쓰는 세 필드만.
+/// `claude auth status --json` 에서 쓰는 네 필드만.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthInfo {
     pub logged_in: bool,
     pub auth_method: Option<String>,
     pub subscription_type: Option<String>,
+    /// 키로 돌 때만 있는 키의 출처 이름 (`ANTHROPIC_API_KEY` · `apiKeyHelper` 등). 이름이 아닌 값은 `other` (`api_key::source_name`)
+    pub api_key_source: Option<String>,
 }
 
 /// 이 PC 에서 `claude` 실행 파일을 찾는다. 순서: 설정에서 준 경로 → PATH → `~/.local/bin`.
@@ -156,6 +161,9 @@ pub fn parse_auth_status(stdout: &str) -> Result<AuthInfo, AppError> {
         auth_method: Option<String>,
         #[serde(rename = "subscriptionType")]
         subscription_type: Option<String>,
+        /// 모양이 달라도 나머지를 읽을 수 있게 아무 값이나 받고 아래에서 거른다
+        #[serde(rename = "apiKeySource", default)]
+        api_key_source: serde_json::Value,
     }
     // 앞 글에 `{` 가 있을 수 있다 (`config {default} loaded`) — 읽어지는 첫 `{` 를 찾는다. 시도 횟수는 막아 둔다.
     let mut tried = 0;
@@ -181,6 +189,7 @@ pub fn parse_auth_status(stdout: &str) -> Result<AuthInfo, AppError> {
         logged_in: raw.logged_in,
         auth_method: raw.auth_method.map(short),
         subscription_type: raw.subscription_type.map(short),
+        api_key_source: api_key::source_name(&raw.api_key_source).map(str::to_string),
     })
 }
 
@@ -222,12 +231,15 @@ pub fn status_with(
         subscription_type: None,
         api_key_present,
         api_key_skipped: false,
+        api_key_use: ApiKeyUse::None,
         other_billing,
         problem: None,
     };
     let Some(cmd) = cmd else {
         return status;
     };
+    let passes_env_key = api_key_present && cmd.keeps_api_key();
+    status.api_key_use = ApiKeyUse::when_unknown(passes_env_key);
     match read_version(cmd) {
         Ok(version) => {
             status.version_matches = Some(version == KNOWN_CLI_VERSION);
@@ -241,6 +253,8 @@ pub fn status_with(
     match read_auth(cmd) {
         Ok(auth) => {
             status.logged_in = Some(auth.logged_in);
+            status.api_key_use =
+                ApiKeyUse::from_source(auth.api_key_source.as_deref(), passes_env_key);
             status.auth_method = auth.auth_method;
             status.subscription_type = auth.subscription_type;
         }
@@ -265,6 +279,10 @@ pub fn status_here(skip_api_key: bool) -> ClaudeStatus {
         )
     });
     status.api_key_skipped = skip_api_key;
+    // 못 찾았으면 `status_with` 는 고른 값을 알 길이 없다 — 여기서 판단한다
+    if !status.found {
+        status.api_key_use = ApiKeyUse::when_unknown(status.api_key_present && !skip_api_key);
+    }
     status
 }
 
@@ -761,11 +779,48 @@ mod tests {
             AuthInfo {
                 logged_in: true,
                 auth_method: Some("claude.ai".into()),
-                subscription_type: Some("pro".into())
+                subscription_type: Some("pro".into()),
+                api_key_source: None,
             }
         );
         let debug = format!("{info:?}");
         assert!(!debug.contains("example.com") && !debug.contains("Example Org"));
+    }
+
+    #[test]
+    fn reads_the_name_of_the_key_source_and_nothing_that_looks_like_a_value() {
+        let source = |raw: &str| {
+            parse_auth_status(&format!(r#"{{"loggedIn":true,"apiKeySource":{raw}}}"#))
+                .unwrap()
+                .api_key_source
+        };
+        for name in ["ANTHROPIC_API_KEY", "apiKeyHelper", "none", "A_1"] {
+            assert_eq!(source(&format!("\"{name}\"")).as_deref(), Some(name));
+        }
+        assert_eq!(source("null"), None);
+        assert_eq!(
+            parse_auth_status(r#"{"loggedIn":true}"#)
+                .unwrap()
+                .api_key_source,
+            None
+        );
+        let long = format!("\"{}\"", "a".repeat(65));
+        for odd in [
+            r#""sk-ant-api03-SECRET""#,
+            r#""sk-SECRET""#,
+            r#""SECRET key""#,
+            r#""/login managed key""#,
+            r#""비밀""#,
+            r#""""#,
+            long.as_str(),
+            "5",
+            r#"["SECRET"]"#,
+            r#"{"key":"SECRET"}"#,
+        ] {
+            assert_eq!(source(odd).as_deref(), Some("other"), "{odd}");
+        }
+        let longest = source(&format!("\"{}\"", "a".repeat(64))).unwrap();
+        assert_eq!(longest.len(), 64);
     }
 
     #[test]
@@ -1152,6 +1207,7 @@ mod edge_tests {
             [
                 "apiKeyPresent",
                 "apiKeySkipped",
+                "apiKeyUse",
                 "authMethod",
                 "found",
                 "knownVersion",
@@ -1300,6 +1356,7 @@ mod cache_tests {
             subscription_type: Some("pro".into()),
             api_key_present: false,
             api_key_skipped: false,
+            api_key_use: ApiKeyUse::None,
             other_billing: Vec::new(),
             problem: None,
         }

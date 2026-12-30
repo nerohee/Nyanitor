@@ -1,13 +1,14 @@
 // 작업 공간의 채팅 판 — 고른 프로젝트에서 오케스트레이터(먹물)와 대화한다 (P6-05).
 // 머리(상태 · 모델 · 세션 츄르 · 세션 끝내기) · 목록(`ChatLog`) · 아래 한 칸(입력줄 · 다른 프로젝트에서 도는 중 · 준비 안 됨 · 폴더 없음).
 // 모든 상태는 앱 전체 세션 저장소(`sessionStore.ts`)에 있다 — 이 판은 읽어 그리고, 조작을 저장소 함수로 부른다 (화면을 오가도 대화 · 카드가 그대로).
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CatFigure } from "../../components/cat/CatFigure";
 import { t, tf } from "../../i18n/ko";
 import { ipc } from "../../lib/ipc";
 import type { ProjectEntry } from "../../lib/ipc-types";
 import { Icon } from "../../variants/shared/icons";
 import { ApiKeyLine } from "./ApiKeyLine";
+import { keyNotice } from "./apiKeyNotice";
 import { ChatLog } from "./ChatLog";
 import { Composer, type ComposerHandle } from "./Composer";
 import { chatErrorText } from "./errors";
@@ -15,7 +16,7 @@ import { useOrchestrator } from "./Lines";
 import { pendingCount } from "./model";
 import { declineTrust, grantTrust, interrupt, isTrustDeclined, loadChat, loadOlder, newChat, refreshResumable, respond, sendMessage, startChat, stopSession, useSessionStore } from "./sessionStore";
 import { TrustDialog } from "./TrustDialog";
-import { useClaudeReady, useSkillList } from "./useChatEnv";
+import { useClaudeReady, useLate, useSkillList } from "./useChatEnv";
 import "./chat.css";
 
 interface Props {
@@ -32,8 +33,11 @@ interface Props {
 
 type Status = "idle" | "working" | "waiting" | "stopped";
 
+/** 확인이 이보다 오래 걸릴 때만 "확인하는 중" 을 보인다 */
+const CHECKING_NOTE_MS = 300;
+
 /** 한 줄 확인 — 되돌리기 어려운 일 (세션 끝내기 · 다른 세션 끝내고 시작) */
-function Confirm({ id, title, body, goLabel, keepLabel, onGo, onKeep }: { id: string; title: string; body: string; goLabel: string; keepLabel: string; onGo: () => void; onKeep: () => void }) {
+function Confirm({ id, title, body, goLabel, keepLabel, onGo, onKeep, describedBy, goDisabled }: { id: string; title: string; body: string; goLabel: string; keepLabel: string; onGo: () => void; onKeep: () => void; describedBy?: string; goDisabled?: boolean }) {
   const go = useRef<HTMLButtonElement>(null);
   useEffect(() => go.current?.focus(), []);
   return (
@@ -41,7 +45,7 @@ function Confirm({ id, title, body, goLabel, keepLabel, onGo, onKeep }: { id: st
       className="wc-stop wc-stop--head"
       role="alertdialog"
       aria-labelledby={`${id}-title`}
-      aria-describedby={`${id}-body`}
+      aria-describedby={describedBy ? `${id}-body ${describedBy}` : `${id}-body`}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
@@ -56,7 +60,7 @@ function Confirm({ id, title, body, goLabel, keepLabel, onGo, onKeep }: { id: st
         {body}
       </p>
       <div className="wc-stop__actions">
-        <button ref={go} type="button" className="ws-btn ws-btn--danger" onClick={onGo}>
+        <button ref={go} type="button" className="ws-btn ws-btn--danger" disabled={goDisabled} onClick={onGo}>
           {goLabel}
         </button>
         <button type="button" className="ws-btn" onClick={onKeep}>
@@ -80,7 +84,7 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
   const churros = useSessionStore((state) => state.churros);
   const churrosStale = useSessionStore((state) => state.churrosStale);
   const trustAsk = useSessionStore((state) => state.trustAsk);
-  const { ready, recheck, skipApiKey } = useClaudeReady();
+  const { ready, checking: claudeChecking, recheck, recheckInPlace, skipApiKey } = useClaudeReady();
   const skills = useSkillList();
   const composer = useRef<ComposerHandle>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -103,8 +107,14 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
   /** Claude 가 없거나 로그인이 안 돼 시작할 수 없다 (돌고 있는 세션이 없을 때) */
   const notReady = noSession && ready.state === "ready" && (!ready.status.found || ready.status.loggedIn === false);
 
-  /** 환경에 API 키가 있다 — 시작하기 전에 어디로 요금이 나가는지 알린다 (D-60). 폴더가 없으면 시작할 수 없으니 보이지 않는다 */
-  const keyStatus = noSession && !folderMissing && ready.state === "ready" && ready.status.found && ready.status.apiKeyPresent ? ready.status : null;
+  /** 확인이 끝나기 전에는 새 세션을 시작하지 않는다 (이미 이 프로젝트에서 도는 세션은 막지 않는다) */
+  const checking = !isHere && claudeChecking;
+  const checkingNote = useLate(checking && ready.state === "loading", CHECKING_NOTE_MS);
+  /** 시작하기 전에 어디로 요금이 나가는지 알리는 줄의 자리 (D-60). 폴더가 없으면 시작할 수 없으니 두지 않는다 */
+  const keySlot = !folderMissing && (noSession || (otherId !== null && confirm === "swap"));
+  const notice = keySlot ? keyNotice(ready) : null;
+  const keyTextId = useId();
+  const checkingId = useId();
 
   // 이 프로젝트의 기록 — 처음 상태를 읽은 뒤에 (읽는 동안 온 이벤트는 저장소가 모아 두었다가 잇는다)
   useEffect(() => {
@@ -250,7 +260,7 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
         <p className="wc-empty__title">{t("ws.chat.empty.title")}</p>
         <p className="wc-empty__body">{t("ws.chat.empty.body")}</p>
         {project.skill ? (
-          <button type="button" className="ws-btn ws-btn--primary" disabled={headBusy || otherId !== null || folderMissing} onClick={startWithSkill}>
+          <button type="button" className="ws-btn ws-btn--primary" disabled={headBusy || checking || otherId !== null || folderMissing} onClick={startWithSkill}>
             {tf("ws.chat.empty.start", { skill: project.skill })}
           </button>
         ) : (
@@ -280,13 +290,15 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
             keepLabel={t("ws.chat.swap.keep")}
             onGo={() => void swap()}
             onKeep={() => setConfirm(null)}
+            describedBy={notice ? keyTextId : undefined}
+            goDisabled={checking}
           />
         ) : (
           <div className="wc-block__actions">
             <button type="button" className="ws-btn" onClick={() => onGoProject(otherId)}>
               {t("ws.chat.block.go")}
             </button>
-            <button type="button" className="ws-btn ws-btn--danger" disabled={headBusy || folderMissing} onClick={() => setConfirm("swap")}>
+            <button type="button" className="ws-btn ws-btn--danger" disabled={headBusy || checking || folderMissing} onClick={() => setConfirm("swap")}>
               {t("ws.chat.block.swap")}
             </button>
           </div>
@@ -373,6 +385,9 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
         waiting={pending > 0}
         onSend={(text) => sendMessage(project.id, text)}
         onInterrupt={interrupt}
+        checking={checking}
+        checkingNoteId={checkingNote ? checkingId : undefined}
+        describedBy={notice ? keyTextId : undefined}
       />
     );
   }
@@ -438,7 +453,7 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
             </button>
           )}
           {noSession && resumable && lines.length > 0 && !folderMissing && !notReady && (
-            <button type="button" className="ws-btn ws-btn--small" disabled={headBusy} onClick={() => void guard("starting", () => startChat(project.id, false))}>
+            <button type="button" className="ws-btn ws-btn--small" disabled={headBusy || checking} onClick={() => void guard("starting", () => startChat(project.id, false))}>
               {t("ws.chat.fresh")}
             </button>
           )}
@@ -470,16 +485,20 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
         onRespond={respond}
         empty={logBody}
       />
-      {keyStatus && (
+      {keySlot && (
         <ApiKeyLine
-          status={keyStatus}
-          onSkip={async (skip) => {
+          notice={notice}
+          status={ready.state === "ready" ? ready.status : null}
+          checking={claudeChecking}
+          textId={keyTextId}
+          onSkip={(skip) => {
             setActionError(null);
-            try {
-              await skipApiKey(skip);
-            } catch (raw) {
-              setActionError(chatErrorText(raw));
-            }
+            void skipApiKey(skip).catch((raw: unknown) => setActionError(chatErrorText(raw)));
+          }}
+          onRecheck={recheckInPlace}
+          onFocusLost={() => {
+            if (composer.current) composer.current.focus();
+            else root.current?.querySelector<HTMLElement>(".wc-block button:not(:disabled)")?.focus();
           }}
         />
       )}

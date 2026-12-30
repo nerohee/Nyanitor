@@ -2,6 +2,7 @@
 // Rust 쪽 목록은 소스 파일 글을 읽어(`?raw`) 뽑는다. 읽는 모양이 바뀌면 이 시험이 먼저 "못 찾음" 으로 실패한다.
 import agentsConfigRs from "../../src-tauri/src/agents/config.rs?raw";
 import agentsRs from "../../src-tauri/src/agents/mod.rs?raw";
+import apiKeyRs from "../../src-tauri/src/claude/api_key.rs?raw";
 import customCatsRs from "../../src-tauri/src/custom/cats.rs?raw";
 import customFlowRs from "../../src-tauri/src/custom/flow.rs?raw";
 import customFsxRs from "../../src-tauri/src/custom/fsx.rs?raw";
@@ -61,6 +62,7 @@ import {
   type AgentsList,
   type AgentsState,
   type AlwaysScope,
+  type ApiKeyUse,
   type AppErrorKind,
   type AppUpdateFailStage,
   type AppUpdateInstallOutcome,
@@ -277,6 +279,8 @@ const TS_RESPONSE_KINDS: Record<ClaudeResponse["kind"], true> = {
   tell: true,
   answer: true,
 };
+
+const TS_API_KEY_USES: Record<ApiKeyUse, true> = { none: true, env: true, settings: true, helper: true, other: true };
 
 const TS_LOGIN_LAUNCH_KINDS: Record<LoginLaunch["kind"], true> = { opened: true, copy: true };
 
@@ -693,6 +697,14 @@ describe("Rust ↔ 화면 목록이 같다", () => {
 
   it("답 종류: events.rs 의 Response 와 ClaudeResponse", () => {
     expect(sorted(Object.keys(TS_RESPONSE_KINDS))).toEqual(sorted(rustVariants(eventsRs, "Response").map(snake)));
+  });
+
+  it("지금 쓰는 키 (P11-12): api_key.rs 의 ApiKeyUse 와 ipc-types 의 ApiKeyUse — 알림 detail 의 이름도 같다", () => {
+    expect(sorted(Object.keys(TS_API_KEY_USES))).toEqual(sorted(rustVariants(apiKeyRs, "ApiKeyUse").map(snake)));
+    expect(apiKeyRs).toMatch(/#\[serde\(rename_all = "snake_case"\)\]\s+pub enum ApiKeyUse \{/);
+    const asStr = apiKeyRs.slice(apiKeyRs.indexOf("pub fn as_str(self)"));
+    const names = [...asStr.slice(0, asStr.indexOf("\n    }\n")).matchAll(/=> "([a-z_]+)"/g)].map((m) => m[1] as string);
+    expect(sorted(names)).toEqual(sorted(Object.keys(TS_API_KEY_USES)));
   });
 
   it("턴 결과 · 항상 허용 범위: Rust enum 과 같다", () => {

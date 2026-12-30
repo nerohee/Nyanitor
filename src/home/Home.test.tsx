@@ -439,6 +439,7 @@ describe("고양이 집 — 에이전트가 깨지거나 없을 때", () => {
       subscriptionType: null,
       apiKeyPresent: false,
       apiKeySkipped: false,
+      apiKeyUse: "none",
       otherBilling: [],
       problem: null,
     });

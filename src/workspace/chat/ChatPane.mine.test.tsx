@@ -42,7 +42,10 @@ afterEach(async () => {
 async function mount() {
   await startSessionStore();
   const project = projectsList()[0]!;
-  return render(<ChatPane project={project} projects={projectsList()} onGoProject={() => undefined} />);
+  const view = render(<ChatPane project={project} projects={projectsList()} onGoProject={() => undefined} />);
+  // Claude 확인이 끝나기 전에는 보내지 않는다 (P11-13) — 끝난 상태에서 시작
+  await act(async () => {});
+  return view;
 }
 
 async function say(text: string) {

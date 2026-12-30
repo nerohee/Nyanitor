@@ -62,6 +62,15 @@ pub fn clean_env(
         .collect()
 }
 
+/// 자식이 `ANTHROPIC_API_KEY` 로 읽을 이름인가 — Windows 는 환경 변수 이름의 대소문자를 가리지 않는다.
+fn is_api_key_name(name: &OsStr) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(API_KEY_VAR)
+    } else {
+        name == API_KEY_VAR
+    }
+}
+
 /// 환경에 `ANTHROPIC_API_KEY` 가 있는가 — 있음/없음만 본다. 빈 값은 없는 것이다 (CLI 도 그렇게 본다).
 pub fn api_key_present() -> bool {
     std::env::var_os(API_KEY_VAR).is_some_and(|value| !value.is_empty())
@@ -170,6 +179,27 @@ impl ClaudeCommand {
 
     pub fn keeps_api_key(&self) -> bool {
         self.keep_api_key
+    }
+
+    /// 이 명령의 자식이 `ANTHROPIC_API_KEY` 를 받는가 — 넘기기로 했고 환경의 값이 비어 있지 않다. 값은 읽지 않는다.
+    /// `command` 가 환경을 만드는 순서대로 본다 (더 넘기는 값 → 주어진 환경 또는 이 프로세스의 환경).
+    pub fn passes_api_key(&self) -> bool {
+        if !self.keep_api_key {
+            return false;
+        }
+        let present = |vars: &[(OsString, OsString)]| {
+            vars.iter()
+                .rev()
+                .find(|(name, _)| is_api_key_name(name))
+                .map(|(_, value)| !value.is_empty())
+        };
+        present(&self.extra_env)
+            .or_else(|| {
+                self.base_env
+                    .as_deref()
+                    .map(|base| present(base) == Some(true))
+            })
+            .unwrap_or_else(api_key_present)
     }
 
     pub fn with_extra_env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
@@ -395,6 +425,34 @@ mod edge_tests {
             .into_iter()
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_key_reaches_the_child_only_when_asked_for_and_not_empty() {
+        let with = |base: &[(&str, &str)]| ClaudeCommand::new("claude").with_base_env(env(base));
+        let key = [("ANTHROPIC_API_KEY", "sk-ant-fake")];
+        assert!(!with(&key).passes_api_key(), "not asked for");
+        assert!(with(&key).keep_api_key(true).passes_api_key());
+        assert!(!with(&[("PATH", "x")]).keep_api_key(true).passes_api_key());
+        assert!(
+            !with(&[("ANTHROPIC_API_KEY", "")])
+                .keep_api_key(true)
+                .passes_api_key(),
+            "an empty value is no key"
+        );
+        // 더 넘기는 값이 주어진 환경을 덮는다
+        assert!(
+            !with(&key)
+                .keep_api_key(true)
+                .with_extra_env("ANTHROPIC_API_KEY", "")
+                .passes_api_key()
+        );
+        assert_eq!(
+            with(&[("anthropic_api_key", "sk-ant-fake")])
+                .keep_api_key(true)
+                .passes_api_key(),
+            cfg!(windows)
+        );
     }
 
     #[test]

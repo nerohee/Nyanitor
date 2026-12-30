@@ -250,7 +250,7 @@ export function foldEvent(data: ChatData, event: ClaudeEvent | ChatListEvent, me
       return event.ended === "died" ? push(cleaned, meta, noticeOf("session_died", { detail: event.stderrTail.join("\n") || null })) : cleaned;
     }
     case "warning":
-      if (event.code === "api_key_in_use") return push(data, meta, noticeOf("api_key_in_use"));
+      if (event.code === "api_key_in_use") return push(data, meta, noticeOf("api_key_in_use", { detail: event.detail }));
       if (PLANNER_WARNINGS.has(event.code)) return push(data, meta, noticeOf("planner_config", { detail: event.code }));
       if (event.code === "history_write_failed") return push(data, meta, noticeOf("history_write_failed", { detail: event.detail }));
       return data;

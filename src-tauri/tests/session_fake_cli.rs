@@ -1086,8 +1086,12 @@ fn asking_for_the_key_passes_it_through_and_warns() {
     plan.use_api_key = true;
     h.manager.start(plan, command).unwrap();
     assert!(env_names(&dump).iter().any(|n| n == "ANTHROPIC_API_KEY"));
-    // 이 PC 환경에는 키가 없으면 경고는 없다 (경고는 실제 환경에 키가 있을 때만)
-    let _ = &mut h;
+    // 경고는 자식이 실제로 키를 받았는가를 따른다 — 이 PC 의 환경에 키가 있는지와 상관없다
+    let detail = h.wait_for("api_key_in_use", |e| match e {
+        SessionEvent::Warning { code, detail } if code == "api_key_in_use" => Some(detail.clone()),
+        _ => None,
+    });
+    assert_eq!(detail.as_deref(), Some("env"));
     h.manager.stop().unwrap();
 }
 

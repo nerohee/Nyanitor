@@ -21,7 +21,9 @@
 //! - `NYANITOR_FAKE_CHILD_PIDFILE=<파일>` 손자 프로세스(60초 자는 것, stdout 을 쥔 채)를 띄우고 pid 를 적는다
 //! - `NYANITOR_FAKE_ENV_DUMP=<파일>` 받은 환경 변수 **이름**을 적는다 · `NYANITOR_FAKE_LOG=<파일>` 받은 인자(와 이 프로세스의 pid)와 stdin 줄을 적는다
 //! - (P10-08) `NYANITOR_FAKE_CWD_DUMP=<파일>` 이 프로세스의 작업 폴더를 적는다 (앱이 어디에서 띄웠는지 보려고)
-//! - `NYANITOR_FAKE_VERSION=<버전>` (`--version`) · `NYANITOR_FAKE_AUTH=in|out|garbage|slow` (`auth status`)
+//! - `NYANITOR_FAKE_VERSION=<버전>` (`--version`) · `NYANITOR_FAKE_AUTH=in|out|garbage|slow|settings-key|key-helper` (`auth status`)
+//! - (P11-12) `auth status` 는 진짜처럼 `ANTHROPIC_API_KEY` 를 받았으면 `in` 이어도 `apiKeySource` 를 답한다. `settings-key` 는 설정 파일 `env` 의 키,
+//!   `key-helper` 는 `apiKeyHelper` 흉내 (환경 키가 있으면 그쪽이 앞선다). `NYANITOR_FAKE_KEY_SOURCE=<글>` 은 재생하는 `system/init` 의 `apiKeySource` 를 바꾼다
 //! - (P3-03) `NYANITOR_FAKE_VERSION_OUT=<글>` · `NYANITOR_FAKE_VERSION_CODE=<코드>` (`--version` 이 글 그대로 · 이 종료 코드) ·
 //!   `NYANITOR_FAKE_VERSION_DELAY_MS=<ms>` (`--version` 이 느림 — 시작이 오래 걸리는 동안의 경계 시험) ·
 //!   `NYANITOR_FAKE_AUTH_OUT=<글>` · `NYANITOR_FAKE_AUTH_CODE=<코드>` (`auth status` 가 글 그대로 · 이 종료 코드. 글 안의 두 글자 `\n` 은 줄바꿈으로) ·
@@ -64,6 +66,8 @@ struct Config {
     log: Option<PathBuf>,
     /// `result` 줄을 쓰기 전에 이 파일이 생길 때까지 기다린다 (최대 60초) — 시간 대신 순서로 "줄마다 넘기는가" 를 보는 시험 (P11)
     hold_result: Option<PathBuf>,
+    /// `system/init` 의 `apiKeySource` 를 이 값으로 바꾼다
+    key_source: Option<String>,
 }
 
 impl Config {
@@ -81,6 +85,7 @@ impl Config {
             long_line: number("NYANITOR_FAKE_LONG_LINE").unwrap_or(0),
             log: env::var_os("NYANITOR_FAKE_LOG").map(PathBuf::from),
             hold_result: env::var_os("NYANITOR_FAKE_HOLD_RESULT").map(PathBuf::from),
+            key_source: env::var("NYANITOR_FAKE_KEY_SOURCE").ok(),
         }
     }
 
@@ -164,7 +169,23 @@ fn auth_status() {
                 .unwrap_or(0),
         );
     }
-    match env::var("NYANITOR_FAKE_AUTH").as_deref().unwrap_or("in") {
+    let mode = env::var("NYANITOR_FAKE_AUTH").unwrap_or_else(|_| "in".into());
+    let env_key = env::var_os("ANTHROPIC_API_KEY").is_some_and(|value| !value.is_empty());
+    let keyed = match mode.as_str() {
+        "key-helper" if !env_key => Some(("api_key_helper", "apiKeyHelper")),
+        "key-helper" => Some(("api_key_helper", "ANTHROPIC_API_KEY")),
+        "settings-key" => Some(("api_key", "ANTHROPIC_API_KEY")),
+        "in" if env_key => Some(("api_key", "ANTHROPIC_API_KEY")),
+        _ => None,
+    };
+    if let Some((method, source)) = keyed {
+        // 저장된 로그인의 `subscriptionType` 이 함께 와도 앱이 키로 판단하는지 보려고 넣어 둔다
+        println!(
+            r#"{{"loggedIn":true,"authMethod":"{method}","apiProvider":"firstParty","apiKeySource":"{source}","email":"fake@example.com","orgName":"Fake Org","subscriptionType":"pro"}}"#
+        );
+        return;
+    }
+    match mode.as_str() {
         "out" => {
             println!(r#"{{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}}"#);
             exit(1);
@@ -316,6 +337,10 @@ fn write_stdout(text: &str, newline: bool) {
     let _ = out.flush();
 }
 
+fn is_init(msg: &Value) -> bool {
+    msg["type"] == "system" && msg["subtype"] == "init"
+}
+
 fn type_of(item: &Item) -> &str {
     match item {
         Item::Json(v) => v["type"].as_str().unwrap_or(""),
@@ -374,6 +399,11 @@ fn run_session(config: &Config) {
                     write_stdout(r#"{"type":"future_thing","payload":{"x":1}}"#, true);
                 }
                 let line = match &item {
+                    Item::Json(v) if is_init(v) && config.key_source.is_some() => {
+                        let mut v = v.clone();
+                        v["apiKeySource"] = json!(config.key_source);
+                        v.to_string()
+                    }
                     Item::Json(v) => v.to_string(),
                     Item::Raw(r) => r.clone(),
                 };
@@ -388,9 +418,7 @@ fn run_session(config: &Config) {
                 }
                 write_stdout(&line, true);
                 written += 1;
-                if config.long_line > 0
-                    && matches!(&item, Item::Json(v) if v["type"] == "system" && v["subtype"] == "init")
-                {
+                if config.long_line > 0 && matches!(&item, Item::Json(v) if is_init(v)) {
                     let long = json!({
                         "type": "assistant",
                         "message": { "content": [{ "type": "text", "text": "x".repeat(config.long_line) }] },

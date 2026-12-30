@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { CatFigure } from "../../components/cat/CatFigure";
 import type { CatId } from "../../components/cat/catalog";
-import { isTextKey, t, tf } from "../../i18n/ko";
+import { isTextKey, t, tf, type TextKey } from "../../i18n/ko";
 import { orchCat, useMine } from "../../lib/mine";
 import { Icon, type IconName } from "../../variants/shared/icons";
 import { MarkdownPreview } from "../MarkdownPreview";
@@ -144,11 +144,19 @@ function clockText(seconds: number): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+/** `api_key_in_use` 의 `detail` 별 본문. 옛 기록(`null`)과 모르는 값은 `ws.chat.notice.apiKeyBody` */
+const API_KEY_BODY: ReadonlyMap<string, TextKey> = new Map([
+  ["env", "ws.chat.notice.apiKeyBody.env"],
+  ["settings", "ws.chat.notice.apiKeyBody.settings"],
+  ["helper", "ws.chat.notice.apiKeyBody.helper"],
+  ["other", "ws.chat.notice.apiKeyBody.other"],
+]);
+
 export function NoticeLine({ line }: { line: Of<"notice"> }) {
   const role = isLive(line) ? "alert" : undefined;
   switch (line.code) {
     case "api_key_in_use":
-      return <Note tone="warn" icon="key" title={t("ws.chat.notice.apiKey")} body={t("ws.chat.notice.apiKeyBody")} />;
+      return <Note tone="warn" icon="key" title={t(line.detail === "other" ? "ws.chat.notice.apiKeyOther" : "ws.chat.notice.apiKey")} body={t(API_KEY_BODY.get(line.detail ?? "") ?? "ws.chat.notice.apiKeyBody")} />;
     case "planner_config":
       return <Note tone="warn" icon="settings" title={t("ws.chat.notice.planner")} body={t("ws.chat.notice.plannerBody")} />;
     case "history_write_failed":

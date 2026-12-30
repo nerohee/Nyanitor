@@ -1,6 +1,6 @@
 // 채팅의 작업자 (가짜 세션 `?workers=` 시나리오) — 작업자 줄이 뜨고 끝나면 같은 줄이 바뀐다 · Agent 도구 줄은 안 보인다 · 권한 카드에 그 작업자 고양이 ·
 // 기록(`?history=full` + 작업자)의 마침 · 실패 · 멈춤 줄 · 카드 머리의 작업자 (없으면 먹물).
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeClaude } from "../../lib/fakeClaude";
 import { fakeHistory } from "../../lib/fakeHistory";
@@ -45,7 +45,10 @@ afterEach(async () => {
 
 async function mount(id = 1) {
   await startSessionStore();
-  return render(<ChatPane key={id} project={project(id)} projects={projectsList()} onGoProject={() => undefined} />);
+  const view = render(<ChatPane key={id} project={project(id)} projects={projectsList()} onGoProject={() => undefined} />);
+  // Claude 확인이 끝나기 전에는 보내지 않는다 (P11-13) — 끝난 상태에서 시작
+  await act(async () => {});
+  return view;
 }
 
 async function say(text: string) {

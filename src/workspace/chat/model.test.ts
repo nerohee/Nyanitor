@@ -229,3 +229,10 @@ describe("기록 + 실시간 잇기", () => {
     expect(prependEntries(merged, older).lines).toHaveLength(3);
   });
 });
+
+describe("API 키 알림의 detail (P11-13)", () => {
+  it.each(["env", "settings", "helper", "other", null])("detail=%s 를 알림 줄에 넘긴다", (detail) => {
+    const data = fold([{ type: "warning", code: "api_key_in_use", detail }]);
+    expect(data.lines).toMatchObject([{ kind: "notice", code: "api_key_in_use", detail }]);
+  });
+});

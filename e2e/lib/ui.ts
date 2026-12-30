@@ -51,12 +51,13 @@ export async function focusRing(): Promise<{ matches: boolean; style: string; wi
 /** 열린 프로젝트 → 채팅 탭의 입력줄 */
 export const composer = () => $('textarea[aria-label="보낼 말"]');
 
-/** 글을 쓰고 Enter 로 보낸다 */
+/** 글을 쓰고 Enter 로 보낸다. Claude 확인이 끝나기 전에는 Enter 가 보내지 않으므로 보내기 단추가 켜질 때까지 기다린다 */
 export async function sendChat(text: string): Promise<void> {
   const input = await composer();
   await input.waitForEnabled();
   await input.click();
   await input.setValue(text);
+  await $(".wc-composer__send").waitForEnabled();
   await browser.keys("Enter");
 }
 

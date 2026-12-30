@@ -24,12 +24,13 @@ use serde_json::{Map, Value};
 use tauri_plugin_log::log;
 
 use super::KNOWN_CLI_VERSION;
+use super::api_key::{self, ApiKeyUse};
 use super::discover;
 use super::events::{
     AnswerKind, AnswerValue, EndKind, RawLogEntry, Response, SessionEvent, SessionState, StartInfo,
     StopInfo, WorkerOutcome,
 };
-use super::exec::{self, ClaudeCommand};
+use super::exec::ClaudeCommand;
 use super::launch::{EFFORT_LEVELS, StartPlan};
 use super::process_tree::ProcessTree;
 use super::protocol::{
@@ -148,6 +149,8 @@ struct Flags {
     stderr_tail: VecDeque<String>,
     /// 이 턴의 `system/init` 이 알린 `apiKeySource` (`none` = 구독) — 턴 끝의 츄르 기록에 붙는다
     api_key_source: Option<String>,
+    /// `api_key_in_use` 를 냈다 — 한 세션에 한 번만 (환경 키는 시작 때, 설정 파일 · helper 의 키는 첫 `system/init` 때)
+    api_key_warned: bool,
     /// 마지막으로 기록한 한도 알림 (같은 값이 거듭 오면 한 번만 기록한다)
     last_rate: Option<(Option<String>, Option<String>, Option<i64>)>,
 }
@@ -484,6 +487,7 @@ impl SessionManager {
         };
 
         let command = command.keep_api_key(plan.use_api_key);
+        let passes_env_key = command.passes_api_key();
         // 시작 전 버전 확인 (`system/init` 은 첫 메시지 뒤에야 온다). 잠금 밖에서 한다.
         // CLI 를 못 돌렸으면 기억한 찾기 결과(`discover::status_here`)도 낡은 것이다 (D-55)
         let cli_version =
@@ -579,8 +583,10 @@ impl SessionManager {
                 Some(format!("found {cli_version}, verified {KNOWN_CLI_VERSION}")),
             );
         }
-        if plan.use_api_key && exec::api_key_present() {
-            session.warn(&self.shared, "api_key_in_use", None);
+        // 환경 키는 띄우기 전에 알 수 있어 바로 알린다. 설정 파일 · helper 의 키는 첫 `system/init` 이 알려 준다 (`apply`)
+        if passes_env_key {
+            lock(&session.flags).api_key_warned = true;
+            warn_api_key(&session, &self.shared, ApiKeyUse::Env);
         }
 
         if let Err(err) = self.spawn_threads(&session, child, stdin, stdout, stderr, rx) {
@@ -1182,9 +1188,15 @@ fn handle_stdout_line(session: &Session, shared: &Shared, line: &str) {
     if line.trim().is_empty() {
         return;
     }
-    session.log_raw(shared, "recv", line);
+    let mut parsed = protocol::parse_line(line);
+    // `apiKeySource` 자리에 이름이 아닌 값(키 값 등)이 오면 원본 로그 · 이벤트 · 기록 어디에도 남기지 않는다
+    let cleaned = parsed.as_mut().is_some_and(api_key::clean_source);
+    match &parsed {
+        Some(value) if cleaned => session.log_raw(shared, "recv", &value.to_string()),
+        _ => session.log_raw(shared, "recv", line),
+    }
     // JSON 이 아닌 줄 · 모르는 종류는 원본 로그에만 남는다.
-    let Some(value) = protocol::parse_line(line) else {
+    let Some(value) = parsed else {
         return;
     };
     let interpretation = lock(&session.interpreter).handle(&value);
@@ -1205,6 +1217,7 @@ fn apply(session: &Session, shared: &Shared, interpretation: Interpretation) {
     } = interpretation;
 
     let mut events = events;
+    let mut key_notice = None;
     {
         let mut pending = lock(&session.pending);
         // 이미 기다리는 ID 로 또 요청이 오면 카드를 또 만들지 않는다 (답은 한 번만 가야 한다).
@@ -1236,6 +1249,12 @@ fn apply(session: &Session, shared: &Shared, interpretation: Interpretation) {
         for event in &events {
             if let SessionEvent::TurnStarted { api_key_source, .. } = event {
                 flags.api_key_source.clone_from(api_key_source);
+                // 여기까지 알림이 없었으면 앱은 키를 넘기지 않았다 — `ANTHROPIC_API_KEY` 라면 설정 파일의 것이다
+                let used = ApiKeyUse::from_source(api_key_source.as_deref(), false);
+                if used != ApiKeyUse::None && !flags.api_key_warned {
+                    flags.api_key_warned = true;
+                    key_notice = Some(used);
+                }
             }
             // 인증 오류로 끝난 턴이면 기억한 "로그인됨" 을 버린다 (D-55)
             if let SessionEvent::TurnEnded(summary) = event {
@@ -1258,12 +1277,20 @@ fn apply(session: &Session, shared: &Shared, interpretation: Interpretation) {
     for event in events {
         session.emit(shared, event);
     }
+    if let Some(used) = key_notice {
+        warn_api_key(session, shared, used);
+    }
     if resume_not_found {
         announce_resume_not_found(session, shared);
     }
     if turn_ended {
         send_deferred_message(session, shared);
     }
+}
+
+/// "키로 돌고 있어요" 알림 — `detail` 은 어느 키인가 (`env` · `settings` · `helper` · `other`)
+fn warn_api_key(session: &Session, shared: &Shared, used: ApiKeyUse) {
+    session.warn(shared, "api_key_in_use", Some(used.as_str().to_string()));
 }
 
 /// 이 이벤트가 `ids` 중 하나의 요청 카드(권한 · 질문)인가.

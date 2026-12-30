@@ -64,6 +64,14 @@ export interface AppInfo {
 
 // ───────────────────────── Claude 연결 (P3) — `src-tauri/src/claude/events.rs` 와 같이 맞춘다 ─────────────────────────
 
+/**
+ * 지금 `claude` 가 어느 키로 도는가 — `src-tauri/src/claude/api_key.rs` 의 `ApiKeyUse` 와 같이 맞춘다. 판단은 Rust 가 한다 (CLI 가 알려 주는 `apiKeySource`).
+ * `none` 키 없음 · `env` 앱이 넘긴 환경의 `ANTHROPIC_API_KEY` (빼기를 고를 수 있다) · `settings` 앱은 안 넘겼는데 `ANTHROPIC_API_KEY` 로 돈다 (Claude Code 설정 파일) ·
+ * `helper` 설정의 `apiKeyHelper` · `other` 그 밖의 출처 (Console 로그인이 저장한 키 등). `settings` · `helper` · `other` 는 빼기가 닿지 않는다.
+ * `api_key_in_use` 알림의 `detail` 도 이 이름이다 (`none` 은 오지 않는다).
+ */
+export type ApiKeyUse = "none" | "env" | "settings" | "helper" | "other";
+
 /** 찾기 결과 (`claude_discover`) */
 export interface ClaudeStatus {
   found: boolean;
@@ -77,8 +85,10 @@ export interface ClaudeStatus {
   subscriptionType: string | null;
   /** 환경에 `ANTHROPIC_API_KEY` 가 있다 (값은 읽지 않는다) */
   apiKeyPresent: boolean;
-  /** 사용자가 그 키를 빼고 실행하기로 골랐다. 키가 있고 이것이 false 면 `claude` 는 키로 과금한다 (기본, D-60) — 그때도 `authMethod` · `subscriptionType` 은 저장된 로그인을 말한다 */
+  /** 사용자가 그 키를 빼고 실행하기로 골랐다 (기본은 안 뺀다, D-60) */
   apiKeySkipped: boolean;
+  /** 지금 어느 키로 도는가 — 어디로 요금이 나가는지는 이 값으로 말한다 (`apiKeyPresent` · `apiKeySkipped` 는 환경 키를 빼는 단추용) */
+  apiKeyUse: ApiKeyUse;
   /** 구독이 아닌 곳으로 인증 · 과금할 수 있는 다른 환경 변수의 **이름** (`ANTHROPIC_AUTH_TOKEN`, Bedrock · Vertex 등을 켜는 변수).
    *  값은 읽지 않고 설정은 그대로 CLI 에 넘긴다 — 알리기만 한다 (D-45) */
   otherBilling: string[];

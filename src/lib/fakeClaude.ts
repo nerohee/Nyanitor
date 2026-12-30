@@ -100,6 +100,11 @@ export function parseFakeLoginQuery(search: string): FakeLoginMode {
   return LOGIN_MODES.find((mode) => mode === value) ?? "opened";
 }
 
+/** 환경에 `ANTHROPIC_API_KEY` 가 있는 PC 흉내 (D-60). 주소 쿼리 `?apikey=on`. 빼기를 고른 값은 새로고침하면 사라진다 */
+export function parseFakeApiKeyQuery(search: string): boolean {
+  return new URLSearchParams(search).get("apikey") === "on";
+}
+
 /** 진짜 Linux 가 돌려주는 모양의 글 (sh 작은따옴표로 감싼 절대 경로 + `auth login`) */
 const FAKE_LOGIN_COMMAND = "'/home/fake/.local/bin/claude' auth login";
 
@@ -143,6 +148,12 @@ export function createFakeClaude() {
   /** 시험이 정한 로그인 창 결과. 없으면 부를 때마다 주소 쿼리를 읽는다 */
   let loginOverride: FakeLoginMode | null = null;
   const loginMode = (): FakeLoginMode => loginOverride ?? parseFakeLoginQuery(typeof window === "undefined" ? "" : window.location.search);
+  /** 시험이 정한 API 키 있음. 없으면 부를 때마다 주소 쿼리를 읽는다 */
+  let apiKeyOverride: boolean | null = null;
+  let apiKeySkipped = false;
+  const apiKeyPresent = (): boolean => apiKeyOverride ?? parseFakeApiKeyQuery(typeof window === "undefined" ? "" : window.location.search);
+  /** 지금 세션의 `apiKeySource` (시작할 때 정해진다) */
+  let keySource = "none";
   const plannerMode = (): FakePlannerMode => plannerOverride ?? parseFakePlannerQuery(typeof window === "undefined" ? "" : window.location.search);
   const pending = new Map<string, PendingFake>();
   let counter = 0;
@@ -181,7 +192,7 @@ export function createFakeClaude() {
     later(() => {
       if (!session) return;
       lastSessions.set(fakeProjectKey(session.projectDir), session.sessionId);
-      emit({ type: "turn_started", sessionId: session.sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: "none" });
+      emit({ type: "turn_started", sessionId: session.sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: keySource });
       emit({ type: "text", text: t("lab.fake.greeting") });
       const workersChoice = workersMode();
       if (workersChoice !== "none") runWorkers(workersChoice);
@@ -267,7 +278,7 @@ export function createFakeClaude() {
         if (!session || session.busy) return;
         session.busy = true;
         session.turns += 1;
-        emit({ type: "turn_started", sessionId: current.sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: "none" });
+        emit({ type: "turn_started", sessionId: current.sessionId, model: "fake-haiku", cliVersion: "2.1.296", permissionMode: "default", apiKeySource: keySource });
         finishTurn("success", t("lab.fake.done"));
       });
     } else {
@@ -399,27 +410,35 @@ export function createFakeClaude() {
     emit({ type: "turn_ended", ...turnSummary(outcome, FAKE_TURN_COST * current.turns) });
   }
 
+  const discover = (): ClaudeStatus => ({
+    found: true,
+    path: "C:\\fake\\claude.exe",
+    version: "2.1.296",
+    knownVersion: "2.1.296",
+    versionMatches: true,
+    loggedIn: true,
+    authMethod: "claude.ai",
+    subscriptionType: "pro",
+    apiKeyPresent: apiKeyPresent(),
+    apiKeySkipped,
+    otherBilling: [],
+    problem: null,
+  });
+
   const handlers: Record<string, Handler> = {
-    claude_discover: (): ClaudeStatus => ({
-      found: true,
-      path: "C:\\fake\\claude.exe",
-      version: "2.1.296",
-      knownVersion: "2.1.296",
-      versionMatches: true,
-      loggedIn: true,
-      authMethod: "claude.ai",
-      subscriptionType: "pro",
-      apiKeyPresent: false,
-      otherBilling: [],
-      problem: null,
-    }),
+    claude_discover: discover,
+    claude_api_key_skip: (args): ClaudeStatus => {
+      if (typeof args.skip !== "boolean") throw new AppError("invalid_input", "skip is not a boolean");
+      apiKeySkipped = args.skip;
+      return discover();
+    },
     claude_open_login: (): LoginLaunch => (loginMode() === "copy" ? { kind: "copy", command: FAKE_LOGIN_COMMAND } : { kind: "opened" }),
     claude_session_start: (args): StartInfo => {
       const request = args.request as StartRequest | undefined;
       // 진짜처럼 번호만 받는다 (경로 · 모델 · 수준 칸이 없다). 번호가 아니면 거절 — Rust 의 `deny_unknown_fields` + 정수 해석과 같은 쪽
       const projectId = request?.projectId;
       if (typeof projectId !== "number" || !Number.isSafeInteger(projectId)) throw new AppError("invalid_input", "project id is not a number");
-      const extra = Object.keys(request ?? {}).filter((key) => !["projectId", "resume", "useApiKey"].includes(key));
+      const extra = Object.keys(request ?? {}).filter((key) => !["projectId", "resume"].includes(key));
       if (extra.length > 0) throw new AppError("invalid_input", `unknown field: ${extra[0] ?? ""}`);
       // 진짜 순서: 프로젝트 번호 확인(등록 · 폴더) → 폴더 신뢰 확인 → 돌고 있는 세션 확인 → 이어 하기 기록 확인
       const projectDir = fakeProjects.existingDir(projectId);
@@ -442,6 +461,8 @@ export function createFakeClaude() {
       };
       emit({ type: "session_started", ...info });
       for (const warning of planner.warnings) emit({ type: "warning", ...warning });
+      keySource = apiKeyPresent() && !apiKeySkipped ? "ANTHROPIC_API_KEY" : "none";
+      if (keySource !== "none") emit({ type: "warning", code: "api_key_in_use", detail: null });
       const touchFailed = fakeProjects.touchQuiet(projectId);
       if (touchFailed) emit({ type: "warning", code: "project_touch_failed", detail: touchFailed });
       return info;
@@ -585,10 +606,13 @@ export function createFakeClaude() {
     liveRun(): { projectId: number; sessionId: string | null; turns: number } | null {
       return session ? { projectId: session.projectId, sessionId: session.turns > 0 ? session.sessionId : null, turns: session.finishedTurns } : null;
     },
-    /** 시험용: 모든 상태를 처음으로 (`planner` · `workers` · `login` 을 주면 쿼리 대신 그 값, 없으면 다시 쿼리를 읽는다. `pace` 는 작업자 시나리오의 한 걸음 길이) */
-    reset(next?: { planner?: FakePlannerMode; workers?: FakeWorkersMode; login?: FakeLoginMode; pace?: number }) {
+    /** 시험용: 모든 상태를 처음으로 (`planner` · `workers` · `login` · `apiKey` 를 주면 쿼리 대신 그 값, 없으면 다시 쿼리를 읽는다. `pace` 는 작업자 시나리오의 한 걸음 길이) */
+    reset(next?: { planner?: FakePlannerMode; workers?: FakeWorkersMode; login?: FakeLoginMode; apiKey?: boolean; pace?: number }) {
       plannerOverride = next?.planner ?? null;
       loginOverride = next?.login ?? null;
+      apiKeyOverride = next?.apiKey ?? null;
+      apiKeySkipped = false;
+      keySource = "none";
       workersOverride = next?.workers ?? null;
       workerPace = next?.pace ?? DEFAULT_WORKER_PACE_MS;
       workers.clear();

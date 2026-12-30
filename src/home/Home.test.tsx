@@ -180,6 +180,7 @@ describe("고양이 집 — 가짜 데이터 기본", () => {
 describe("고양이 집 — 사용량을 못 받을 때", () => {
   const REASONS: Record<UsageUnavailableReason, string> = {
     not_subscription: "구독 계정이 아니라서 츄르를 볼 수 없어요.",
+    api_key: "API 키로 쓰고 있어서 구독 츄르는 볼 수 없어요.",
     not_logged_in: "Claude 에 로그인하면 사용량을 볼 수 있어요.",
     no_claude: "Claude Code 를 찾지 못했어요.",
     not_supported: "이 Claude Code 는 사용량을 알려 주지 않아요.",
@@ -437,6 +438,7 @@ describe("고양이 집 — 에이전트가 깨지거나 없을 때", () => {
       authMethod: null,
       subscriptionType: null,
       apiKeyPresent: false,
+      apiKeySkipped: false,
       otherBilling: [],
       problem: null,
     });

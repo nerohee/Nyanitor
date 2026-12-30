@@ -9,6 +9,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_log::log;
 
+use super::api_key;
 use super::discover::{self, ClaudeStatus, LoginLaunch};
 use super::events::{
     RawLogEntry, Response, SessionEvent, SessionState, StartInfo, StartRequest, StopInfo,
@@ -57,8 +58,24 @@ where
 }
 
 #[tauri::command]
-pub async fn claude_discover() -> Result<ClaudeStatus, AppError> {
-    blocking(|| Ok(discover::status_here())).await
+pub async fn claude_discover(db: State<'_, AppDb>) -> Result<ClaudeStatus, AppError> {
+    let db = db.inner().clone();
+    blocking(move || Ok(discover::status_here(api_key::skipped_or_default(&db)))).await
+}
+
+/// 환경의 `ANTHROPIC_API_KEY` 를 빼고 실행할지 고른다 (D-60). 저장한 뒤 그 환경으로 다시 확인한 상태를 돌려준다. 돌고 있는 세션은 바뀌지 않는다.
+#[tauri::command]
+pub async fn claude_api_key_skip(
+    db: State<'_, AppDb>,
+    skip: bool,
+) -> Result<ClaudeStatus, AppError> {
+    let db = db.inner().clone();
+    blocking(move || {
+        api_key::set_skipped(&db, skip)?;
+        Ok(discover::status_here(skip))
+    })
+    .await
+    .map_err(AppError::logged)
 }
 
 #[tauri::command]

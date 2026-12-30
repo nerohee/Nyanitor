@@ -321,10 +321,6 @@ pub struct StartRequest {
     /// 이 프로젝트의 마지막 세션을 `--resume` 으로 잇는다
     #[serde(default)]
     pub resume: bool,
-    /// `ANTHROPIC_API_KEY` 를 CLI 에 넘긴다 (기본 안 넘김 — D-19). **출시 빌드는 이 값을 무시하고 언제나 안 넘긴다** (`launch::effective_use_api_key`) —
-    /// 개발 빌드에서만 개발용 화면(`SessionLab`)이 쓴다.
-    #[serde(default)]
-    pub use_api_key: bool,
 }
 
 /// 질문 하나의 답: 고른 라벨 하나 · 여러 개 · 직접 쓴 글.
@@ -567,6 +563,8 @@ mod tests {
             json!({ "projectId": 1, "projectDir": "C:\\p" }),
             json!({ "projectId": 1, "model": "haiku" }),
             json!({ "projectId": 1, "effort": "low" }),
+            // API 키를 쓸지는 저장된 선택(`api_key`)이 정한다 — 시작할 때 끼워 보낼 수 없다 (D-60)
+            json!({ "projectId": 1, "useApiKey": true }),
             json!({ "projectId": 1, "args": ["--dangerously-skip-permissions"] }),
             json!({ "projectDir": "C:\\p" }),
         ] {
@@ -584,8 +582,7 @@ mod tests {
             request,
             StartRequest {
                 project_id: 7,
-                resume: false,
-                use_api_key: false
+                resume: false
             }
         );
         // 번호가 아닌 값은 거절

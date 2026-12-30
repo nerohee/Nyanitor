@@ -116,6 +116,15 @@ UPDATE chat_items
 CREATE INDEX IF NOT EXISTS chat_items_unbound ON chat_items (project_id, run_id) WHERE session_id IS NULL;
 ";
 
+/// 6번 — 앱 설정 (P11-10, D-60). 이름 하나에 글 하나. 줄이 없으면 그 설정의 기본값이다. 지금 쓰는 이름: `skip_api_key` (`claude::api_key`).
+/// 5번의 `VACUUM` 이 실패하면 번호가 4로 내려가 5번부터 다시 하므로 이 번호도 몇 번을 돌려도 같아야 한다 (`IF NOT EXISTS`).
+const V6_APP_SETTINGS: &str = "
+CREATE TABLE IF NOT EXISTS app_settings (
+    key   TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+";
+
 /// 이 번호로 올라갈 때 (데이터가 있던 DB 에 한해) `VACUUM` 을 한 번 한다 — `V5_RECORD_HYGIENE` 설명.
 pub const VACUUM_STEP: u32 = 5;
 
@@ -126,6 +135,7 @@ pub const MIGRATIONS: &[&str] = &[
     V3_CLEAR_FAILED_TOOL_RESULT_TEXT,
     V4_PROJECT_TRUST,
     V5_RECORD_HYGIENE,
+    V6_APP_SETTINGS,
 ];
 
 /// 이 앱이 아는 가장 새 번호.
@@ -362,10 +372,11 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         apply(&mut conn, 0, MIGRATIONS).unwrap();
         assert_eq!(version(&conn), SCHEMA_VERSION);
-        assert_eq!(SCHEMA_VERSION, 5);
+        assert_eq!(SCHEMA_VERSION, 6);
         assert_eq!(
             tables(&conn),
             [
+                "app_settings",
                 "chat_items",
                 "project_trust",
                 "projects",
@@ -462,7 +473,7 @@ mod tests {
         );
         let missing = put("session_ended", r#"{"type":"session_ended"}"#, None);
 
-        apply(&mut conn, 4, MIGRATIONS).unwrap();
+        apply(&mut conn, 4, &MIGRATIONS[..5]).unwrap();
         assert_eq!(version(&conn), 5);
 
         let json_of =

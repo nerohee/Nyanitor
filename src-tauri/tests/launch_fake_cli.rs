@@ -9,6 +9,7 @@ use std::fs;
 use std::time::Duration;
 
 use common::*;
+use nyanitor_lib::claude::api_key;
 use nyanitor_lib::claude::events::{SessionEvent, StartRequest, TurnOutcome};
 use nyanitor_lib::claude::launch::{self, PlannerChoice};
 use nyanitor_lib::claude::store::project_key;
@@ -57,7 +58,6 @@ fn request(project_id: i64) -> StartRequest {
     StartRequest {
         project_id,
         resume: false,
-        use_api_key: false,
     }
 }
 
@@ -479,7 +479,6 @@ fn the_last_session_is_asked_and_resumed_by_project_id() {
         &StartRequest {
             project_id: id,
             resume: true,
-            use_api_key: false,
         },
         second.command.clone(),
     )
@@ -498,28 +497,40 @@ fn the_last_session_is_asked_and_resumed_by_project_id() {
 }
 
 #[test]
-fn the_plan_follows_the_screens_api_key_request_only_in_a_dev_build() {
-    let h = Harness::new("launch-apikey");
-    let db = open_db(&h);
-    let id = register(&db, &h, "p");
-    for requested in [false, true] {
-        let plan = launch::plan_start(
+fn the_api_key_reaches_claude_unless_the_user_chose_to_leave_it_out() {
+    // 고른 적 없음 → 넘긴다 · 빼기 → 안 넘긴다 · 되돌리기 → 다시 넘긴다 (D-60)
+    for (choice, passed) in [(None, true), (Some(true), false), (Some(false), true)] {
+        let h = Harness::new("launch-apikey");
+        let db = open_db(&h);
+        let id = register(&db, &h, "p");
+        if let Some(skip) = choice {
+            api_key::set_skipped(&db, skip).unwrap();
+        }
+        let dump = h.root.join("env.txt");
+        let cmd = h
+            .fake("start", &[])
+            .env("NYANITOR_FAKE_ENV_DUMP", dump.clone());
+        let mut base: Vec<_> = std::env::vars_os()
+            .filter(|(name, _)| !name.eq_ignore_ascii_case("ANTHROPIC_API_KEY"))
+            .collect();
+        base.push(("ANTHROPIC_API_KEY".into(), "sk-ant-fake-key".into()));
+        launch::start_session(
+            &h.manager,
             &db,
             &plain_env(),
             PlannerChoice::default(),
-            &StartRequest {
-                project_id: id,
-                resume: false,
-                use_api_key: requested,
-            },
+            &request(id),
+            cmd.command.clone().with_base_env(base),
         )
         .unwrap();
-        // 출시 빌드로 시험을 돌리면 true 를 보내도 false 다 (`cargo test --release`)
+        let names = wait_for_file(&dump, WAIT);
         assert_eq!(
-            plan.use_api_key,
-            requested && cfg!(debug_assertions),
-            "requested {requested}"
+            names.lines().any(|name| name == "ANTHROPIC_API_KEY"),
+            passed,
+            "choice {choice:?}: {names}"
         );
+        assert!(!names.contains("sk-ant-fake-key"));
+        h.manager.stop().unwrap();
     }
 }
 
@@ -537,7 +548,6 @@ fn resuming_a_project_with_no_saved_session_is_refused_and_asking_for_unknown_id
         &StartRequest {
             project_id: id,
             resume: true,
-            use_api_key: false,
         },
         cmd.command.clone(),
     )
@@ -583,7 +593,6 @@ fn starting_marks_the_project_as_opened_just_now_and_a_failed_start_does_not() {
         &StartRequest {
             project_id: id,
             resume: true,
-            use_api_key: false,
         },
         cmd.command.clone(),
     )

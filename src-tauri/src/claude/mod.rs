@@ -3,6 +3,7 @@
 //! 앱은 사용자 PC 의 수정하지 않은 `claude` 를 `-p --input-format stream-json --output-format stream-json` 으로 띄워
 //! 한 프로세스로 여러 턴 대화한다 (D-18, D-44). 근거 · 모양: `docs/02-development/notes/P3-01-cli-protocol.md`.
 //!
+//! - `api_key` — 환경의 `ANTHROPIC_API_KEY` 를 넘길지 (기본 넘김, 사용자가 고르면 뺌 — D-60)
 //! - `discover` — 위치 · 버전 · 로그인 상태 · API 키 있음 · 로그인 창 띄우기
 //! - `session` — 세션 관리자 (프로세스 · 스레드 · 요청 짝짓기 · 끝내기 · 이어 하기)
 //! - `protocol` — 비공식 control protocol (이 파일들 밖에는 필드 이름을 두지 않는다)
@@ -14,6 +15,7 @@
 //! - `store` — 프로젝트별 세션 ID (앱 DB 의 `sessions` 표) · 옛 `claude-sessions.json` 가져오기
 //! - `commands` — Tauri 명령 (얇게: 입력 확인 · 전달만)
 
+pub mod api_key;
 pub mod commands;
 pub mod discover;
 pub mod events;

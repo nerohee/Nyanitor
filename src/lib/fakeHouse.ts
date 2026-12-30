@@ -1,7 +1,7 @@
 // 브라우저(`npm run dev`)에서 고양이 집 화면이 돌도록 하는 가짜 에이전트 목록 · 사용량. Tauri 밖에서만 `fakeClaude.ts` 의 `fakeCall` 이 쓴다 (개발 빌드 전용).
 // 진짜(`src-tauri/src/agents/` · `src-tauri/src/usage/`)와 같은 명령 · 결과 모양을 흉내 낸다. 실제 폴더 · CLI 는 건드리지 않는다.
 // 고르는 법은 기존 가짜 화면(`variants/query.ts`)처럼 주소 쿼리:
-//   ?usage=ok (기본) · ?usage=unavailable (= not_supported) · ?usage=<이유> (not_subscription · not_logged_in · no_claude · not_supported · timeout · failed)
+//   ?usage=ok (기본) · ?usage=unavailable (= not_supported) · ?usage=<이유> (not_subscription · api_key · not_logged_in · no_claude · not_supported · timeout · failed)
 //   ?agents=full (기본, 시제품 a 의 고양이 7마리가 다 나옴) · ?agents=no_harness (하네스 없음 = 빈 목록) · ?agents=broken (작업자 하나가 읽을 수 없음 + 설정이 깨짐)
 // 시험은 `reset({...})` 로 쿼리 대신 값을 정한다.
 import type { AgentEntry, AgentInfo, AgentRole, AgentsList, UsageResult, UsageUnavailableReason } from "./ipc-types";
@@ -18,7 +18,7 @@ export interface FakeHouseOptions {
 
 const DEFAULTS: FakeHouseOptions = { usage: "ok", agents: "full" };
 
-const USAGE_REASONS: readonly UsageUnavailableReason[] = ["not_subscription", "not_logged_in", "no_claude", "not_supported", "timeout", "failed"];
+const USAGE_REASONS: readonly UsageUnavailableReason[] = ["not_subscription", "api_key", "not_logged_in", "no_claude", "not_supported", "timeout", "failed"];
 const AGENTS_MODES: readonly FakeAgentsMode[] = ["full", "no_harness", "broken"];
 
 /** 주소 쿼리 → 가짜 설정. 모르는 값은 기본값 (`variants/query.ts` 의 `usage=unavailable` 과 같은 쪽으로 읽는다). */

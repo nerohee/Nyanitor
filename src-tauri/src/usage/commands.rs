@@ -4,12 +4,24 @@
 
 use tauri::State;
 
-use super::{UsageResult, UsageState, fetch};
+use super::{UnavailableReason, UsageResult, UsageState, fetch};
 use crate::claude::commands::blocking;
+use crate::claude::{api_key, exec};
+use crate::db::AppDb;
 use crate::error::AppError;
 
 #[tauri::command]
-pub async fn usage_read(state: State<'_, UsageState>) -> Result<UsageResult, AppError> {
-    let state = state.inner().clone();
-    blocking(move || Ok(state.read(fetch::read_here))).await
+pub async fn usage_read(
+    state: State<'_, UsageState>,
+    db: State<'_, AppDb>,
+) -> Result<UsageResult, AppError> {
+    let (state, db) = (state.inner().clone(), db.inner().clone());
+    blocking(move || {
+        // 키로 도는 동안은 구독 한도를 쓰지 않는다 — 세션을 띄우지 않고, 기억도 건드리지 않는다 (빼기로 바꾸면 바로 읽을 수 있게)
+        if api_key::in_use(&db, exec::api_key_present()) {
+            return Ok(UsageResult::unavailable(UnavailableReason::ApiKey));
+        }
+        Ok(state.read(fetch::read_here))
+    })
+    .await
 }

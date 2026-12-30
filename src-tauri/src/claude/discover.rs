@@ -39,6 +39,9 @@ pub struct ClaudeStatus {
     pub auth_method: Option<String>,
     pub subscription_type: Option<String>,
     pub api_key_present: bool,
+    /// 사용자가 그 키를 빼고 실행하기로 골랐는가 (`api_key`, D-60). 키가 있고 이것이 `false` 면 `claude` 는 키로 과금한다 —
+    /// 그때도 `auth_method` · `subscription_type` 은 저장된 로그인을 말하므로 (CLI 2.1.358 확인) 화면은 이 두 값으로 판단한다.
+    pub api_key_skipped: bool,
     /// 구독이 아닌 곳으로 인증 · 과금할 수 있는 다른 환경 변수의 **이름** (`ANTHROPIC_AUTH_TOKEN`, Bedrock · Vertex 등을 켜는 변수).
     /// 값은 읽지 않고 설정은 그대로 CLI 에 넘긴다 — 알리기만 한다 (D-45).
     pub other_billing: Vec<String>,
@@ -218,6 +221,7 @@ pub fn status_with(
         auth_method: None,
         subscription_type: None,
         api_key_present,
+        api_key_skipped: false,
         other_billing,
         problem: None,
     };
@@ -250,15 +254,18 @@ pub fn status_with(
 
 /// 이 PC 에서 찾아 확인한다. 잘 갖춰진 결과(찾음 · 버전 읽음 · 로그인됨)는 5분 기억한다 (`StatusCache`) —
 /// 고양이 집을 열 때마다 `claude --version` · `claude auth status` 를 새로 띄우지 않게.
-pub fn status_here() -> ClaudeStatus {
-    let cmd = locate_here(None).map(ClaudeCommand::new);
-    STATUS_CACHE.status(cmd.as_ref(), || {
+/// `skip_api_key` 는 사용자가 고른 값 — 세션과 같은 환경으로 물어야 "로그인됨" 이 맞다 (키만 있고 로그인이 없어도 키를 넘기면 쓸 수 있다).
+pub fn status_here(skip_api_key: bool) -> ClaudeStatus {
+    let cmd = locate_here(None).map(|path| ClaudeCommand::new(path).keep_api_key(!skip_api_key));
+    let mut status = STATUS_CACHE.status(cmd.as_ref(), || {
         status_with(
             cmd.as_ref(),
             exec::api_key_present(),
             exec::other_billing_vars(),
         )
-    })
+    });
+    status.api_key_skipped = skip_api_key;
+    status
 }
 
 /// 기억한 찾기 결과를 버린다 — 다음 `status_here` 가 프로세스를 새로 띄운다.
@@ -279,21 +286,25 @@ pub fn forget_status_after_auth_error(api_error_status: Option<i64>) {
 pub const STATUS_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// 기억한 결과가 어느 실행 파일의 것인가 — 경로 · 수정 시각 · 크기. 달라지면(지워졌거나 업데이트됐다) 다시 확인한다.
+/// API 키를 넘기는지도 본다 — 넘기고 안 넘기고에 따라 로그인 상태가 다를 수 있다 (D-60).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Fingerprint {
     program: PathBuf,
     modified: Option<SystemTime>,
     len: u64,
+    keep_api_key: bool,
 }
 
 impl Fingerprint {
     /// 실행 파일이 없으면 `None`
-    fn of(program: &Path) -> Option<Self> {
+    fn of(cmd: &ClaudeCommand) -> Option<Self> {
+        let program = cmd.program();
         let meta = std::fs::metadata(program).ok()?;
         Some(Self {
             program: program.to_path_buf(),
             modified: meta.modified().ok(),
             len: meta.len(),
+            keep_api_key: cmd.keeps_api_key(),
         })
     }
 }
@@ -368,7 +379,7 @@ impl StatusCache {
         cmd: Option<&ClaudeCommand>,
         probe: impl FnOnce() -> ClaudeStatus,
     ) -> ClaudeStatus {
-        let Some(print) = cmd.and_then(|cmd| Fingerprint::of(cmd.program())) else {
+        let Some(print) = cmd.and_then(Fingerprint::of) else {
             self.forget();
             return probe();
         };
@@ -1140,6 +1151,7 @@ mod edge_tests {
             keys,
             [
                 "apiKeyPresent",
+                "apiKeySkipped",
                 "authMethod",
                 "found",
                 "knownVersion",
@@ -1287,6 +1299,7 @@ mod cache_tests {
             auth_method: Some("claude.ai".into()),
             subscription_type: Some("pro".into()),
             api_key_present: false,
+            api_key_skipped: false,
             other_billing: Vec::new(),
             problem: None,
         }
@@ -1309,6 +1322,22 @@ mod cache_tests {
             count.fetch_add(1, Ordering::SeqCst);
             status.clone()
         }
+    }
+
+    #[test]
+    fn passing_the_api_key_or_not_is_asked_separately() {
+        // 키만 있고 로그인이 없으면 넘길 때는 "로그인됨", 뺄 때는 "안 됨" 이다 — 한쪽의 답을 다른 쪽에 쓰면 안 된다 (D-60)
+        let dir = temp("cache-api-key");
+        let (path, cmd) = exe_in(&dir);
+        let cache = StatusCache::new(STATUS_TTL);
+        let count = AtomicUsize::new(0);
+        let status = good(&path);
+        let keeping = cmd.clone().keep_api_key(true);
+        cache.status(Some(&keeping), counted(&count, &status));
+        cache.status(Some(&keeping), counted(&count, &status));
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        cache.status(Some(&cmd), counted(&count, &status));
+        assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 
     #[test]

@@ -86,7 +86,7 @@ Nyanitor is a front end. It does not include, modify or host Claude Code.
 - It launches **your own installed `claude` binary** on your computer, unmodified, using Claude Code's `stream-json` input and output.
 - **Sign-in is Anthropic's own.** To check sign-in it runs `claude auth status`; to sign in it opens `claude auth login` in a terminal. Nyanitor never reads, stores or sends credentials, tokens or keychain entries.
 - **No server, no middleman.** Nothing is sent to the developer or any third party. All usage is billed directly to your own Claude subscription or your own API key.
-- If `ANTHROPIC_API_KEY` is set in your environment, Nyanitor does not pass it on, so sessions use your Claude Code sign-in instead of a key you may have forgotten about. To pay with API credits, sign in to Claude Code with your Claude Console account. Claude Code's own sign-in methods are never disabled.
+- **Your API key works too.** If `ANTHROPIC_API_KEY` is set in the environment Nyanitor starts in, it is passed to Claude Code unchanged, just as in a terminal, and that key is billed at API rates. Nyanitor says so above the message box before you start a chat, and you can choose there to leave the key out and use your Claude Code sign-in instead. Nyanitor only checks whether the variable is set; it never stores or displays the key. None of Claude Code's sign-in methods are disabled.
 
 ## Requirements
 

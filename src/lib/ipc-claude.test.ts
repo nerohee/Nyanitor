@@ -31,9 +31,9 @@ describe("ipc — Claude 연결 명령 (Tauri 안)", () => {
     }));
     mockIPC(handler);
 
-    const info = await ipc.claudeSessionStart({ projectId: 1, resume: false, useApiKey: false });
+    const info = await ipc.claudeSessionStart({ projectId: 1, resume: false });
     expect(handler).toHaveBeenCalledWith("claude_session_start", {
-      request: { projectId: 1, resume: false, useApiKey: false },
+      request: { projectId: 1, resume: false },
     });
     // 실제로 쓴 모델 · 수준은 돌려받는다 (보내는 칸은 없다)
     expect(info).toMatchObject({ projectId: 1, model: "opus", effort: "high" });
@@ -53,6 +53,7 @@ describe("ipc — Claude 연결 명령 (Tauri 안)", () => {
     await ipc.claudeRawLog();
     await ipc.claudeDiscover();
     await ipc.claudeOpenLogin();
+    await ipc.claudeApiKeySkip(true);
 
     expect(handler.mock.calls).toEqual([
       ["claude_session_send", { text: "hello" }],
@@ -65,6 +66,7 @@ describe("ipc — Claude 연결 명령 (Tauri 안)", () => {
       ["claude_raw_log", {}],
       ["claude_discover", {}],
       ["claude_open_login", {}],
+      ["claude_api_key_skip", { skip: true }],
     ]);
   });
 
@@ -250,7 +252,21 @@ describe("ipc — Claude 연결 (브라우저 가짜 모드)", () => {
 
   it("찾기는 가짜 결과를 돌려준다", async () => {
     const status = await ipc.claudeDiscover();
-    expect(status).toMatchObject({ found: true, loggedIn: true, versionMatches: true, apiKeyPresent: false });
+    expect(status).toMatchObject({ found: true, loggedIn: true, versionMatches: true, apiKeyPresent: false, apiKeySkipped: false });
+  });
+
+  it("환경에 API 키가 있으면 기본은 키로 돌고(알림), 빼기로 고르면 다음 세션부터 구독으로 돈다 (D-60)", async () => {
+    fakeClaude.reset({ apiKey: true });
+    const events = await collectEvents();
+    expect(await ipc.claudeDiscover()).toMatchObject({ apiKeyPresent: true, apiKeySkipped: false });
+    await ipc.claudeSessionStart({ projectId: 1 });
+    expect(events).toContainEqual({ type: "warning", code: "api_key_in_use", detail: null });
+    await ipc.claudeSessionStop();
+
+    events.length = 0;
+    expect(await ipc.claudeApiKeySkip(true)).toMatchObject({ apiKeyPresent: true, apiKeySkipped: true });
+    await ipc.claudeSessionStart({ projectId: 1 });
+    expect(events).not.toContainEqual({ type: "warning", code: "api_key_in_use", detail: null });
   });
 
   it("로그인 창은 기본으로 열림(opened), ?login=copy 면 Linux 처럼 붙여 넣을 명령을 돌려준다", async () => {

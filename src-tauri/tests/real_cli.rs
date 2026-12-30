@@ -82,7 +82,8 @@ fn projects_dir_names() -> Vec<String> {
 #[test]
 #[ignore = "uses the real claude (haiku) and subscription usage"]
 fn completion_criteria_with_the_real_cli() {
-    let status = discover::status_here();
+    // 이 시험은 키를 넘기지 않는 명령으로 돈다 (`ClaudeCommand` 의 기본) — 상태도 같은 환경으로 묻는다
+    let status = discover::status_here(true);
     println!(
         "discover: found={} version={:?} loggedIn={:?} method={:?} apiKeyPresent={}",
         status.found, status.version, status.logged_in, status.auth_method, status.api_key_present

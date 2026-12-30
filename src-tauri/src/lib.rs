@@ -177,6 +177,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             claude::commands::claude_discover,
+            claude::commands::claude_api_key_skip,
             claude::commands::claude_open_login,
             claude::commands::claude_session_start,
             claude::commands::claude_session_send,

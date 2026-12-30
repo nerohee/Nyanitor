@@ -364,6 +364,7 @@ const TS_AGENTS_STATES: Record<AgentsState, true> = { ok: true, no_harness: true
 const TS_AGENTS_CONFIG_STATES: Record<AgentsConfigState, true> = { local: true, example: true, none: true, unreadable: true };
 const TS_USAGE_REASONS: Record<UsageUnavailableReason, true> = {
   not_subscription: true,
+  api_key: true,
   not_logged_in: true,
   no_claude: true,
   not_supported: true,
@@ -495,7 +496,7 @@ const TS_SKILL_UNREADABLE: Record<SkillUnreadableReason, true> = {
 };
 const TS_SKILLS_STATES: Record<SkillsState, true> = { ok: true, no_harness: true, location_unusable: true };
 const TS_SESSION_FIELDS = {
-  StartRequest: { projectId: 1, resume: 1, useApiKey: 1 } satisfies Record<keyof StartRequest, 1>,
+  StartRequest: { projectId: 1, resume: 1 } satisfies Record<keyof StartRequest, 1>,
   StartInfo: { projectId: 1, projectDir: 1, pid: 1, resumed: 1, resumeSessionId: 1, cliVersion: 1, model: 1, effort: 1 } satisfies Record<keyof StartInfo, 1>,
   SessionState: { running: 1, projectId: 1, projectDir: 1, pid: 1, sessionId: 1, busy: 1, pending: 1, workers: 1 } satisfies Record<keyof ClaudeSessionState, 1>,
   WorkerRef: { agentId: 1, toolUseId: 1, name: 1 } satisfies Record<keyof WorkerRef, 1>,
@@ -1118,8 +1119,8 @@ describe("Rust ↔ 화면 목록이 같다", () => {
   });
 
   it("세션은 등록된 프로젝트 번호로만 시작한다 — 화면이 경로 · 모델 · 수준 · 실행 인자를 보내는 길이 없다 (D-47)", async () => {
-    // 1) Rust: 입력은 번호 · 이어 하기 · API 키 허용뿐이고 모르는 필드는 거절한다
-    expect(rustFields(eventsRs, "StartRequest")).toEqual(["projectId", "resume", "useApiKey"]);
+    // 1) Rust: 입력은 번호 · 이어 하기뿐이고 모르는 필드는 거절한다
+    expect(rustFields(eventsRs, "StartRequest")).toEqual(["projectId", "resume"]);
     expect(eventsRs).toContain('#[serde(rename_all = "camelCase", deny_unknown_fields)]\npub struct StartRequest {');
     const requestBody = eventsRs.slice(eventsRs.indexOf("pub struct StartRequest {"));
     expect(requestBody.slice(0, requestBody.indexOf("\n}"))).toContain("pub project_id: i64,");
@@ -1146,7 +1147,7 @@ describe("Rust ↔ 화면 목록이 같다", () => {
     const ipcTs = (await import("./ipc.ts?raw")).default;
     expect(ipcTs).toContain('claudeSessionStart: (request: StartRequest) => call<StartInfo>("claude_session_start", { request }),');
     expect(ipcTs).toContain('claudeLastSession: (projectId: number) => call<string | null>("claude_last_session", { projectId }),');
-    expect(sorted(Object.keys(TS_SESSION_FIELDS.StartRequest))).toEqual(["projectId", "resume", "useApiKey"]);
+    expect(sorted(Object.keys(TS_SESSION_FIELDS.StartRequest))).toEqual(["projectId", "resume"]);
   });
 
   it("스킬 목록 명령은 화면에서 아무 값도 받지 않는다 (경로 · 폴더 이름을 받는 길이 없다)", async () => {
@@ -1175,6 +1176,16 @@ describe("Rust ↔ 화면 목록이 같다", () => {
     expect((match?.[1] as string).trim()).toBe("");
     const ipcTs = (await import("./ipc.ts?raw")).default;
     expect(ipcTs).toContain('claudeOpenLogin: () => call<LoginLaunch>("claude_open_login"),');
+  });
+
+  it("API 키를 뺄지는 켜고 끄는 값 하나만 보낸다 — 키의 값 · 변수 이름을 넘기는 길이 없다 (D-60)", async () => {
+    const commandsRs = (await import("../../src-tauri/src/claude/commands.rs?raw")).default;
+    const match = /#\[tauri::command\]\s+pub async fn claude_api_key_skip\(([^)]*)\) -> Result<ClaudeStatus, AppError>/.exec(commandsRs);
+    const params = (match?.[1] ?? "").split(",").map((p) => p.trim()).filter((p) => p !== "" && !p.includes("State<") && !p.endsWith("AppDb>"));
+    expect(params).toEqual(["skip: bool"]);
+    const discoverRs = (await import("../../src-tauri/src/claude/discover.rs?raw")).default;
+    const status = await import("./fakeClaude").then(({ fakeClaude }) => fakeClaude.handlers.claude_discover?.({}) as object);
+    expect(sorted(Object.keys(status))).toEqual(sorted(rustFields(discoverRs, "ClaudeStatus")));
   });
 
   it("화면이 듣는 이벤트 이름은 commands.rs 와 같다", async () => {
@@ -1293,8 +1304,9 @@ describe("Rust ↔ 화면 목록이 같다", () => {
         .map((p) => p.trim())
         .filter((p) => p !== "")
         .map((p) => p.split(":")[0]?.trim());
-      // `usage_read` 는 앱이 들고 있는 기억(State)만 받는다
-      expect(names, `${name} 의 매개변수`).toEqual(name === "usage_read" ? ["state"] : []);
+      // `usage_read` 는 앱이 들고 있는 것(기억 · DB, 둘 다 State)만 받는다
+      expect(names, `${name} 의 매개변수`).toEqual(name === "usage_read" ? ["state", "db"] : []);
+      if (name === "usage_read") expect((params as string).match(/State</g)).toHaveLength(2);
     }
     const ipcTs = (await import("./ipc.ts?raw")).default;
     expect(ipcTs).toContain('agentsList: () => call<AgentsList>("agents_list"),');

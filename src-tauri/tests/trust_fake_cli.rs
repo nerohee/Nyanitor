@@ -32,7 +32,6 @@ fn request(resume: bool) -> StartRequest {
     StartRequest {
         project_id: 1,
         resume,
-        use_api_key: false,
     }
 }
 

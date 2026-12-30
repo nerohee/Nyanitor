@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use tauri_plugin_log::log;
 
+use super::api_key;
 use super::events::{StartInfo, StartRequest};
 use super::exec::ClaudeCommand;
 use super::session::{SessionManager, validate_effort, validate_model};
@@ -51,14 +52,14 @@ pub struct PlannerChoice {
     pub warnings: Vec<PlanWarning>,
 }
 
-/// 세션 하나를 띄우는 데 쓰는 것 전부 — Rust 가 만든다. 화면이 보낸 값은 `project_id` · `resume` · `use_api_key` 뿐이다.
+/// 세션 하나를 띄우는 데 쓰는 것 전부 — Rust 가 만든다. 화면이 보낸 값은 `project_id` · `resume` 뿐이다.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartPlan {
     pub project_id: i64,
     /// 확인을 마친 폴더 (등록된 프로젝트의, 지금 있고, 고를 수 없는 폴더가 아님)
     pub project_dir: PathBuf,
     pub resume: bool,
-    /// 화면이 보낸 값이 아니라 `effective_use_api_key` 로 정한 값 (출시 빌드는 언제나 false)
+    /// 환경의 `ANTHROPIC_API_KEY` 를 넘긴다 — 저장된 사용자 선택(`api_key::skipped`)의 반대. 고른 적이 없으면 넘긴다 (D-60)
     pub use_api_key: bool,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -133,13 +134,6 @@ pub fn planner_here() -> PlannerChoice {
     }
 }
 
-/// 화면이 보낸 `useApiKey` 를 따를지 정한다 — **출시 빌드(`dev_build` 가 false)는 화면이 무엇을 보내든 언제나 false** (구독 쪽, D-44 · D-45).
-/// 화면이 뚫려도 API 키 과금으로 바뀌지 않게 받는 쪽(Rust)에서 막는다. 개발 빌드에서만 개발용 화면(`src/lab/SessionLab.tsx`)이 true 를 쓸 수 있다.
-/// 어느 쪽이든 환경 변수 `ANTHROPIC_API_KEY` 는 false 일 때 CLI 에 넘기지 않는다 (`exec::ClaudeCommand::keep_api_key`).
-pub fn effective_use_api_key(requested: bool, dev_build: bool) -> bool {
-    requested && dev_build
-}
-
 /// 프로젝트 번호 → 시작 계획. 등록 안 된 번호 · 폴더 없어짐 · 고를 수 없는 폴더는 여기서 거절한다 (프로세스를 띄우기 전).
 /// 폴더의 Claude Code 설정(훅 · 허용 규칙 · MCP 등)을 사용자가 아직 확인하지 않았으면 `trust_required` 로 거절한다 (D-54) — 화면이 어떻게 말했든
 /// 시작 직전에 여기서 다시 판단한다. 이어 하기(`resume`)도 같은 길이다.
@@ -156,7 +150,7 @@ pub fn plan_start(
         project_id: request.project_id,
         project_dir,
         resume: request.resume,
-        use_api_key: effective_use_api_key(request.use_api_key, cfg!(debug_assertions)),
+        use_api_key: !api_key::skipped(db)?,
         model: planner.model,
         effort: planner.effort,
         warnings: planner.warnings,
@@ -215,16 +209,6 @@ mod tests {
 
     fn codes(choice: &PlannerChoice) -> Vec<&'static str> {
         choice.warnings.iter().map(|w| w.code).collect()
-    }
-
-    #[test]
-    fn a_release_build_ignores_the_screens_api_key_request() {
-        // 출시 빌드: 화면이 true 를 보내도 구독 쪽 (false)
-        assert!(!effective_use_api_key(true, false));
-        assert!(!effective_use_api_key(false, false));
-        // 개발 빌드: 화면이 정한 대로 (개발용 화면이 쓴다)
-        assert!(effective_use_api_key(true, true));
-        assert!(!effective_use_api_key(false, true));
     }
 
     #[test]

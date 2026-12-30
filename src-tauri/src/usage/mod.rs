@@ -60,8 +60,10 @@ pub struct UsageReading {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReason {
-    /// 구독 로그인이 아니다 (API 키 · 다른 제공자) — 한도가 없다
+    /// 구독 로그인이 아니다 (API 키 로그인 · 다른 제공자) — 한도가 없다
     NotSubscription,
+    /// 환경의 `ANTHROPIC_API_KEY` 로 돌고 있다 (D-60) — 구독 한도를 쓰지 않는다
+    ApiKey,
     NotLoggedIn,
     /// 이 PC 에서 `claude` 를 찾지 못했다
     NoClaude,

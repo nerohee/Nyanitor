@@ -165,6 +165,8 @@ export const ipc = {
 
   /** claude 찾기 · 버전 · 로그인 상태 · API 키 있음 */
   claudeDiscover: () => call<ClaudeStatus>("claude_discover"),
+  /** 환경의 `ANTHROPIC_API_KEY` 를 빼고 실행할지 고른다 (기본은 그대로 넘김, D-60). 앱에 저장되고 다음 세션부터 따른다. 그 환경으로 다시 확인한 상태를 돌려준다 */
+  claudeApiKeySkip: (skip: boolean) => call<ClaudeStatus>("claude_api_key_skip", { skip }),
   /** `claude auth login` 을 돌린다 (로그인은 Anthropic 의 흐름 — 앱은 로그인 화면을 만들지 않는다). Windows · macOS 는 새 터미널 창을 띄우고 `{ kind: "opened" }`,
    *  Linux 는 띄우지 않고 터미널에 붙여 넣을 명령을 `{ kind: "copy", command }` 로 돌려준다 (D-59) */
   claudeOpenLogin: () => call<LoginLaunch>("claude_open_login"),

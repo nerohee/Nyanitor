@@ -221,7 +221,7 @@ describe("SessionLab (브라우저 가짜 모드)", () => {
     expect(await screen.findByText(/이어 할 세션이 claude 에 없어요/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "새 세션으로 시작" }));
     // 보내는 것은 프로젝트 번호뿐이다 — 경로 · 모델 · 수준은 없다
-    expect(start).toHaveBeenCalledWith({ projectId: 1, resume: false, useApiKey: false });
+    expect(start).toHaveBeenCalledWith({ projectId: 1, resume: false });
     await waitFor(() => expect(screen.queryByText(/이어 할 세션이 claude 에 없어요/)).not.toBeInTheDocument());
   });
 
@@ -243,7 +243,7 @@ describe("SessionLab (브라우저 가짜 모드)", () => {
     expect(await screen.findByText(/경고 planner_config_missing/)).toBeInTheDocument();
   });
 
-  it("시작할 때 보내는 것은 프로젝트 번호 · 이어 하기 · API 키 여부뿐이다 (경로 · 모델 · 수준은 없다)", async () => {
+  it("시작할 때 보내는 것은 프로젝트 번호 · 이어 하기뿐이다 (경로 · 모델 · 수준 · API 키 여부는 없다)", async () => {
     const user = setup();
     const start = vi.spyOn(ipc, "claudeSessionStart");
     render(<SessionLab />);
@@ -251,8 +251,8 @@ describe("SessionLab (브라우저 가짜 모드)", () => {
     await user.click(screen.getByRole("button", { name: "시작" }));
     await screen.findByText(/세션 시작/);
     expect(start).toHaveBeenCalledTimes(1);
-    expect(start).toHaveBeenCalledWith({ projectId: 2, resume: false, useApiKey: false });
-    expect(Object.keys(start.mock.calls[0]?.[0] ?? {}).sort()).toEqual(["projectId", "resume", "useApiKey"]);
+    expect(start).toHaveBeenCalledWith({ projectId: 2, resume: false });
+    expect(Object.keys(start.mock.calls[0]?.[0] ?? {}).sort()).toEqual(["projectId", "resume"]);
     // 경로를 글자로 넣는 입력 칸도 없다
     expect(screen.queryByLabelText(/전체 경로/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/^모델/)).not.toBeInTheDocument();

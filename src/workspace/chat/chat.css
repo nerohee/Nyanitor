@@ -1280,6 +1280,10 @@
   border-radius: var(--wobble);
   background: var(--banner-warn-bg);
 }
+/* API 키 줄 — 바로 아래 입력줄 · 로그인 안내와 붙어 보이게 아래 여백을 뺀다 (D-60) */
+.wc-block--key {
+  margin-bottom: 0;
+}
 .wc-block__text {
   display: flex;
   flex: 1 1 220px;

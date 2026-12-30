@@ -7,6 +7,7 @@ import { t, tf } from "../../i18n/ko";
 import { ipc } from "../../lib/ipc";
 import type { ProjectEntry } from "../../lib/ipc-types";
 import { Icon } from "../../variants/shared/icons";
+import { ApiKeyLine } from "./ApiKeyLine";
 import { ChatLog } from "./ChatLog";
 import { Composer, type ComposerHandle } from "./Composer";
 import { chatErrorText } from "./errors";
@@ -79,7 +80,7 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
   const churros = useSessionStore((state) => state.churros);
   const churrosStale = useSessionStore((state) => state.churrosStale);
   const trustAsk = useSessionStore((state) => state.trustAsk);
-  const { ready, recheck } = useClaudeReady();
+  const { ready, recheck, skipApiKey } = useClaudeReady();
   const skills = useSkillList();
   const composer = useRef<ComposerHandle>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -101,6 +102,9 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
   const folderMissing = project.folder === "missing";
   /** Claude 가 없거나 로그인이 안 돼 시작할 수 없다 (돌고 있는 세션이 없을 때) */
   const notReady = noSession && ready.state === "ready" && (!ready.status.found || ready.status.loggedIn === false);
+
+  /** 환경에 API 키가 있다 — 시작하기 전에 어디로 요금이 나가는지 알린다 (D-60). 폴더가 없으면 시작할 수 없으니 보이지 않는다 */
+  const keyStatus = noSession && !folderMissing && ready.state === "ready" && ready.status.found && ready.status.apiKeyPresent ? ready.status : null;
 
   // 이 프로젝트의 기록 — 처음 상태를 읽은 뒤에 (읽는 동안 온 이벤트는 저장소가 모아 두었다가 잇는다)
   useEffect(() => {
@@ -466,6 +470,19 @@ export function ChatPane({ project, projects, onGoProject, focusCard = 0, onCard
         onRespond={respond}
         empty={logBody}
       />
+      {keyStatus && (
+        <ApiKeyLine
+          status={keyStatus}
+          onSkip={async (skip) => {
+            setActionError(null);
+            try {
+              await skipApiKey(skip);
+            } catch (raw) {
+              setActionError(chatErrorText(raw));
+            }
+          }}
+        />
+      )}
       {bottom}
       {trustAsk && trustAsk.projectId === project.id && (
         <TrustDialog ask={trustAsk} onGrant={() => void grantTrust()} onCancel={declineTrust} fallbackFocus={() => root.current?.querySelector<HTMLElement>("textarea") ?? null} />

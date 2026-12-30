@@ -387,6 +387,7 @@ describe("준비 안 됨", () => {
     authMethod: null,
     subscriptionType: null,
     apiKeyPresent: false,
+    apiKeySkipped: false,
     otherBilling: [],
     problem: null,
     ...patch,
@@ -451,6 +452,64 @@ describe("준비 안 됨", () => {
     vi.spyOn(ipc, "claudeDiscover").mockResolvedValue(status({ loggedIn: null }));
     await mount(1);
     expect(await screen.findByRole("textbox", { name: "보낼 말" })).toBeInTheDocument();
+  });
+});
+
+describe("환경의 API 키 (D-60)", () => {
+  const USED = "환경 변수에 ANTHROPIC_API_KEY 가 있어요. 대화하면 구독이 아니라 이 키로 API 요금이 나가요.";
+  const SKIPPED = "환경 변수의 ANTHROPIC_API_KEY 를 빼고 Claude Code 로그인으로 실행해요.";
+
+  it("키가 없으면 아무 말도 하지 않는다", async () => {
+    await mount(1);
+    await screen.findByText("요구사항을 쓰고 시작해요");
+    expect(screen.queryByText(/ANTHROPIC_API_KEY/)).not.toBeInTheDocument();
+  });
+
+  it("시작하기 전에 키로 요금이 나간다고 알리고, 시작하면 대화 목록의 알림이 대신한다", async () => {
+    fakeClaude.reset({ apiKey: true });
+    await mount(1);
+    expect(await screen.findByText(USED)).toBeInTheDocument();
+    expect(input()).toBeInTheDocument(); // 막지 않는다
+    await say("안녕");
+    expect(await screen.findByText("API 키로 돌고 있어요")).toBeInTheDocument();
+    expect(screen.queryByText(USED)).not.toBeInTheDocument();
+  });
+
+  it("빼기를 고르면 포커스를 지키며 바뀌고, 그 뒤 세션에는 키 알림이 없다. 되돌릴 수도 있다", async () => {
+    fakeClaude.reset({ apiKey: true });
+    await mount(1);
+    const button = await screen.findByRole("button", { name: "키 빼고 로그인으로 쓰기" });
+    button.focus();
+    fireEvent.click(button);
+    expect(await screen.findByText(SKIPPED)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이 API 키로 쓰기" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "이 API 키로 쓰기" }));
+    expect(await screen.findByText(USED)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "키 빼고 로그인으로 쓰기" }));
+    expect(await screen.findByText(SKIPPED)).toBeInTheDocument();
+    await say("안녕");
+    expect(await screen.findByText("가짜 Claude 예요. 정해진 대본대로만 움직여요.")).toBeInTheDocument();
+    expect(screen.queryByText("API 키로 돌고 있어요")).not.toBeInTheDocument();
+  });
+
+  it("뺐더니 로그인이 없으면 로그인 안내와 함께 보인다 — 키로 돌아갈 길이 남는다", async () => {
+    fakeClaude.reset({ apiKey: true });
+    const found = await ipc.claudeDiscover();
+    vi.spyOn(ipc, "claudeApiKeySkip").mockResolvedValue({ ...found, apiKeySkipped: true, loggedIn: false });
+    await mount(1);
+    fireEvent.click(await screen.findByRole("button", { name: "키 빼고 로그인으로 쓰기" }));
+    expect(await screen.findByText("Claude Code 에 로그인되어 있지 않아요.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이 API 키로 쓰기" })).toBeInTheDocument();
+  });
+
+  it("저장하지 못하면 알리고 고른 값은 그대로다", async () => {
+    fakeClaude.reset({ apiKey: true });
+    vi.spyOn(ipc, "claudeApiKeySkip").mockRejectedValue(new AppError("db_read_only", "read only"));
+    await mount(1);
+    fireEvent.click(await screen.findByRole("button", { name: "키 빼고 로그인으로 쓰기" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByText(USED)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "키 빼고 로그인으로 쓰기" })).toHaveAttribute("aria-disabled", "false");
   });
 });
 

@@ -14,7 +14,7 @@ use super::process_tree::{self, ProcessTree};
 use super::shell_path;
 use super::workdir;
 
-/// 환경에 있으면 CLI 가 구독 대신 이 키로 과금한다 (D-19). 값은 읽지도 남기지도 않는다.
+/// 환경에 있으면 CLI 가 구독 대신 이 키로 과금한다. `claude` 에는 그대로 넘기고, 사용자가 고르면 뺀다 (`api_key`, D-60). 값은 읽지도 남기지도 않는다.
 pub const API_KEY_VAR: &str = "ANTHROPIC_API_KEY";
 
 /// Claude Code 가 부모일 때 자기 자식에게 넣는 변수 (`notes/P3-01-cli-protocol.md` §2, D-44).
@@ -62,13 +62,13 @@ pub fn clean_env(
         .collect()
 }
 
-/// 환경에 `ANTHROPIC_API_KEY` 가 있는가 — 있음/없음만 본다.
+/// 환경에 `ANTHROPIC_API_KEY` 가 있는가 — 있음/없음만 본다. 빈 값은 없는 것이다 (CLI 도 그렇게 본다).
 pub fn api_key_present() -> bool {
-    std::env::var_os(API_KEY_VAR).is_some()
+    std::env::var_os(API_KEY_VAR).is_some_and(|value| !value.is_empty())
 }
 
 /// 있으면 Claude Code 가 구독이 아닌 곳으로 인증 · 과금할 수 있는 변수 (공식 문서 env-vars 의 인증 · 제공자 선택 변수, D-45).
-/// 값은 읽지 않고 이름이 있는지만 본다. `ANTHROPIC_API_KEY` 는 D-19 대로 따로 (기본으로 자식에게 넘기지 않는다).
+/// 값은 읽지 않고 이름이 있는지만 본다. `ANTHROPIC_API_KEY` 는 따로 (사용자가 뺄 수 있다 — `api_key`, D-60).
 /// 이 변수들은 자식에게 **그대로 넘어간다** (사용자가 일부러 정한 설정) — 알리기만 한다.
 const OTHER_BILLING_TOKENS: &[&str] = &[
     "ANTHROPIC_AUTH_TOKEN",
@@ -161,10 +161,15 @@ impl ClaudeCommand {
         }
     }
 
-    /// 설정에서 "키 사용" 을 골랐을 때만 `ANTHROPIC_API_KEY` 를 넘긴다 (D-19).
+    /// `ANTHROPIC_API_KEY` 를 자식에게 넘길지. 기본은 안 넘김 — git · 설치 스크립트도 이 타입으로 띄우기 때문이다.
+    /// `claude` 를 띄우는 쪽이 사용자가 고른 값(`api_key::skipped`)대로 켠다 (D-60).
     pub fn keep_api_key(mut self, keep: bool) -> Self {
         self.keep_api_key = keep;
         self
+    }
+
+    pub fn keeps_api_key(&self) -> bool {
+        self.keep_api_key
     }
 
     pub fn with_extra_env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
@@ -635,7 +640,7 @@ mod fix_tests {
             ])),
             ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_FOUNDRY"]
         );
-        // `ANTHROPIC_API_KEY` · 프록시 주소 · 관계없는 변수는 여기 없다 (API 키는 D-19 로 따로)
+        // `ANTHROPIC_API_KEY` · 프록시 주소 · 관계없는 변수는 여기 없다 (API 키는 `api_key` 로 따로, D-60)
         assert!(
             other_billing_vars_in(env(&[
                 ("ANTHROPIC_API_KEY", "k"),

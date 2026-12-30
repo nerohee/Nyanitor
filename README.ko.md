@@ -86,7 +86,7 @@ Nyanitor 는 화면일 뿐입니다. Claude Code 를 넣어 두거나, 고치거
 - **내가 설치한 `claude`** 를 이 PC 에서 그대로 실행합니다 (Claude Code 의 `stream-json` 입출력).
 - **로그인은 Anthropic 의 것.** 로그인 확인은 `claude auth status`, 로그인은 터미널에서 `claude auth login` 을 엽니다. 로그인 정보 · 토큰 · 키체인은 읽지도 저장하지도 보내지도 않습니다.
 - **서버도 중간 단계도 없음.** 개발자나 다른 곳으로 보내는 것이 없습니다. 사용량은 모두 내 Claude 구독이나 내 API 키로 바로 청구됩니다.
-- 환경에 `ANTHROPIC_API_KEY` 가 있어도 Claude Code 에 넘기지 않습니다. 잊고 있던 키 대신 Claude Code 로그인으로 돌게 하려는 것입니다. API 크레딧으로 쓰려면 Claude Code 에 Claude Console 계정으로 로그인하세요. Claude Code 자체의 로그인 방법은 막지 않습니다.
+- **API 키로도 쓸 수 있습니다.** Nyanitor 를 켠 환경에 `ANTHROPIC_API_KEY` 가 있으면 터미널에서처럼 Claude Code 에 그대로 넘기고, 그 키로 API 요금이 나갑니다. 채팅을 시작하기 전에 입력줄 위에서 알려 주고, 거기서 키를 빼고 Claude Code 로그인으로 쓰도록 바꿀 수 있습니다. Nyanitor 는 키가 있는지만 확인하고, 저장하거나 보여 주지 않습니다. Claude Code 의 로그인 방법은 하나도 막지 않습니다.
 
 ## 쓰기 전에 필요한 것
 

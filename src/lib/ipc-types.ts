@@ -75,7 +75,10 @@ export interface ClaudeStatus {
   loggedIn: boolean | null;
   authMethod: string | null;
   subscriptionType: string | null;
+  /** 환경에 `ANTHROPIC_API_KEY` 가 있다 (값은 읽지 않는다) */
   apiKeyPresent: boolean;
+  /** 사용자가 그 키를 빼고 실행하기로 골랐다. 키가 있고 이것이 false 면 `claude` 는 키로 과금한다 (기본, D-60) — 그때도 `authMethod` · `subscriptionType` 은 저장된 로그인을 말한다 */
+  apiKeySkipped: boolean;
   /** 구독이 아닌 곳으로 인증 · 과금할 수 있는 다른 환경 변수의 **이름** (`ANTHROPIC_AUTH_TOKEN`, Bedrock · Vertex 등을 켜는 변수).
    *  값은 읽지 않고 설정은 그대로 CLI 에 넘긴다 — 알리기만 한다 (D-45) */
   otherBilling: string[];
@@ -100,8 +103,6 @@ export interface StartRequest {
   projectId: number;
   /** 이 프로젝트의 마지막 세션을 이어 한다 */
   resume?: boolean;
-  /** `ANTHROPIC_API_KEY` 를 CLI 에 넘긴다 (기본 안 넘김 — D-19). 출시 빌드는 이 값을 무시하고 언제나 안 넘긴다 (개발 빌드에서만 개발용 화면이 쓴다) */
-  useApiKey?: boolean;
 }
 
 export interface StartInfo {
@@ -848,7 +849,7 @@ export interface UsageScopedWindow {
 }
 
 /** 못 받는 이유 (`usage/mod.rs` 의 `UnavailableReason`) */
-export type UsageUnavailableReason = "not_subscription" | "not_logged_in" | "no_claude" | "not_supported" | "timeout" | "failed";
+export type UsageUnavailableReason = "not_subscription" | "api_key" | "not_logged_in" | "no_claude" | "not_supported" | "timeout" | "failed";
 
 /** `usage_read` 의 결과 — 못 받아도 오류가 아니라 `unavailable` 과 이유 */
 export type UsageResult =

@@ -56,7 +56,7 @@ function StatusPanel({
           <Fact label={t("lab.status.method")}>{status.authMethod ?? t("lab.none")}</Fact>
           <Fact label={t("lab.status.plan")}>{status.subscriptionType ?? t("lab.none")}</Fact>
           <Fact label={t("lab.status.apiKey")}>
-            {status.apiKeyPresent ? t("lab.status.apiKeyYes") : t("lab.status.apiKeyNo")}
+            {t(!status.apiKeyPresent ? "lab.status.apiKeyNo" : status.apiKeySkipped ? "lab.status.apiKeySkipped" : "lab.status.apiKeyYes")}
           </Fact>
           <Fact label={t("lab.status.otherBilling")}>
             {status.otherBilling.length > 0
@@ -88,7 +88,6 @@ export default function SessionLab() {
   const [projectId, setProjectId] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [useApiKey, setUseApiKey] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<AppError | null>(null);
@@ -207,7 +206,7 @@ export default function SessionLab() {
   /** 등록된 프로젝트 번호로만 시작한다 — 경로 · 모델 · 수준은 보내지 않는다 (Rust 가 정한다) */
   const start = (resume: boolean) => {
     if (projectId === null) return Promise.resolve(false);
-    return run(() => ipc.claudeSessionStart({ projectId, resume, useApiKey }));
+    return run(() => ipc.claudeSessionStart({ projectId, resume }));
   };
 
   /** 폴더 고르기 창(Rust) → 고른 폴더 등록 → 목록에서 그 프로젝트를 고른다. 취소면 아무것도 안 한다 */
@@ -299,15 +298,6 @@ export default function SessionLab() {
             {t("lab.session.addProject")}
           </button>
         </div>
-        <label className="lab-option">
-          <input
-            type="checkbox"
-            checked={useApiKey}
-            disabled={state.running}
-            onChange={(event) => setUseApiKey(event.target.checked)}
-          />
-          {t("lab.session.useKey")}
-        </label>
         <div className="lab-row">
           <button type="button" disabled={state.running || projectId === null} onClick={() => void start(false)}>
             {t("lab.session.start")}

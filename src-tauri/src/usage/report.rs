@@ -103,7 +103,7 @@ pub fn parse(report: &Value, now: i64) -> Result<UsageReading, UnavailableReason
 /// `percent`(0~100) → 사용률(0~1). 숫자가 아니거나 유한하지 않거나 음수이거나 너무 크면 `None`.
 fn utilization_of(row: &Value) -> Option<f64> {
     let percent = row.get("percent").and_then(Value::as_f64)?;
-    (percent.is_finite() && (0.0..=MAX_PERCENT).contains(&percent)).then(|| percent / 100.0)
+    (percent.is_finite() && (0.0..=MAX_PERCENT).contains(&percent)).then_some(percent / 100.0)
 }
 
 /// 모델별 줄의 이름: 모델 이름, 없으면 표면(`surface`) 이름. 둘 다 없거나 비면 `None`.
